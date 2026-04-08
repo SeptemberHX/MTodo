@@ -21,6 +21,9 @@ public:
 protected:
     void showEvent(QShowEvent *e) override;
     void paintEvent(QPaintEvent *e) override;
+    void mousePressEvent(QMouseEvent *e) override;
+    void mouseMoveEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
 
 private slots:
     void onBackendChanged(int index);
@@ -43,6 +46,11 @@ private:
     // Common
     QSpinBox *refreshSpin_ = nullptr;
     QCheckBox *darkCheck_ = nullptr;
+
+    // Drag support on the title bar.
+    QWidget *titleBar_ = nullptr;
+    bool dragging_ = false;
+    QPoint dragOffset_;
 };
 
 #endif

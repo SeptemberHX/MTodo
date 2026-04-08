@@ -40,11 +40,14 @@ set(MTODO_SOURCES
         src/Config.cpp
         src/SettingsDialog.h
         src/SettingsDialog.cpp
+        src/AboutDialog.h
+        src/AboutDialog.cpp
         src/LocalTodoStore.h
         src/LocalTodoStore.cpp
 )
 
 add_executable(MTodo ${MTODO_SOURCES})
+target_compile_definitions(MTodo PRIVATE MTODO_VERSION="${VERSION}")
 target_include_directories(MTodo PRIVATE src)
 target_link_libraries(MTodo
         Qt::Core

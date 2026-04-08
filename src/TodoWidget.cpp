@@ -3,6 +3,7 @@
 #include "ITodoBackend.h"
 #include "WindowBlurHelper.h"
 #include "SettingsDialog.h"
+#include "AboutDialog.h"
 #include "LocalTodoStore.h"
 
 #include <QLabel>
@@ -39,6 +40,8 @@
 #include <QJsonArray>
 #include <QIcon>
 #include <QPixmap>
+#include <QPropertyAnimation>
+#include <QEasingCurve>
 
 #ifdef Q_OS_WIN
 #  include <windows.h>
@@ -179,34 +182,71 @@ QIcon makeAppIcon() {
     return QIcon(pm);
 }
 
-// Paint a 2-arrows-into-corner "shrink" icon into a QPixmap at `size`.
-QIcon makeShrinkIcon(int size = 18, const QColor &color = QColor("#E6EDF5")) {
-    QPixmap pm(size, size);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    QPen pen(color, 1.5);
-    pen.setCapStyle(Qt::RoundCap);
-    pen.setJoinStyle(Qt::RoundJoin);
-    p.setPen(pen);
+// Paint an "arrows pointing inward" shrink icon at multiple physical sizes
+// (1×, 2×, 3× the logical size). Qt's QIcon picks by physical pixel count
+// at paint time, so the icon stays crisp on any DPI without per-pixmap DPR.
+QIcon makeShrinkIcon(int logicalSize = 14,
+                     const QColor &color = QColor("#E6EDF5")) {
+    QIcon icon;
+    for (int ratio : {1, 2, 3}) {
+        const int sz = logicalSize * ratio;
+        QPixmap pm(sz, sz);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
 
-    const qreal s = size;
-    const qreal pad = s * 0.18;   // inset from edge
-    const qreal arm = s * 0.28;   // arm length of each L
-    const qreal m = s * 0.50;     // center
+        QPen pen(color, sz / 14.0);
+        pen.setCapStyle(Qt::RoundCap);
+        pen.setJoinStyle(Qt::RoundJoin);
+        p.setPen(pen);
 
-    // Top-left arrow: diagonal line from (m-1, m-1) to (pad, pad), plus an
-    // "L" at the outer end pointing into the corner.
-    p.drawLine(QPointF(m - 1, m - 1), QPointF(pad, pad));
-    p.drawLine(QPointF(pad, pad), QPointF(pad + arm, pad));
-    p.drawLine(QPointF(pad, pad), QPointF(pad, pad + arm));
+        const qreal s   = sz;
+        const qreal m   = s * 0.5;
+        const qreal pad = s * 0.15;
+        const qreal gap = s * 0.05;
+        const qreal arm = s * 0.22;
 
-    // Bottom-right arrow: mirror.
-    p.drawLine(QPointF(m + 1, m + 1), QPointF(s - pad, s - pad));
-    p.drawLine(QPointF(s - pad, s - pad), QPointF(s - pad - arm, s - pad));
-    p.drawLine(QPointF(s - pad, s - pad), QPointF(s - pad, s - pad - arm));
+        const QPointF tipA(m - gap, m - gap);
+        p.drawLine(QPointF(pad, pad), tipA);
+        p.drawLine(tipA, QPointF(tipA.x() - arm, tipA.y()));
+        p.drawLine(tipA, QPointF(tipA.x(), tipA.y() - arm));
 
-    return QIcon(pm);
+        const QPointF tipB(m + gap, m + gap);
+        p.drawLine(QPointF(s - pad, s - pad), tipB);
+        p.drawLine(tipB, QPointF(tipB.x() + arm, tipB.y()));
+        p.drawLine(tipB, QPointF(tipB.x(), tipB.y() + arm));
+
+        p.end();
+        icon.addPixmap(pm);
+    }
+    return icon;
+}
+
+QIcon makeMenuIcon(int logicalSize = 14,
+                   const QColor &color = QColor("#E6EDF5")) {
+    QIcon icon;
+    for (int ratio : {1, 2, 3}) {
+        const int sz = logicalSize * ratio;
+        QPixmap pm(sz, sz);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+
+        QPen pen(color, sz / 12.0);
+        pen.setCapStyle(Qt::RoundCap);
+        p.setPen(pen);
+
+        const qreal s = sz;
+        const qreal left  = s * 0.22;
+        const qreal right = s * 0.78;
+        p.drawLine(QPointF(left, s * 0.32), QPointF(right, s * 0.32));
+        p.drawLine(QPointF(left, s * 0.50), QPointF(right, s * 0.50));
+        p.drawLine(QPointF(left, s * 0.68), QPointF(right, s * 0.68));
+
+        p.end();
+        icon.addPixmap(pm);
+    }
+    return icon;
 }
 
 // Apply MPaste-style frosted blur + QSS to a QMenu.
@@ -215,6 +255,9 @@ void applyFrostedMenu(QMenu *menu) {
     menu->setAttribute(Qt::WA_TranslucentBackground);
     menu->setWindowFlags(menu->windowFlags() | Qt::FramelessWindowHint |
                          Qt::NoDropShadowWindowHint);
+    // Propagate the application font (Microsoft YaHei) — menus are top-level
+    // popups, so they don't automatically inherit fonts from parents.
+    menu->setFont(QApplication::font());
     menu->setStyleSheet(QStringLiteral(
         "QMenu {"
         "   background-color: transparent;"
@@ -436,8 +479,8 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     minimizeButton_->setCursor(Qt::PointingHandCursor);
     minimizeButton_->setToolTip(QStringLiteral("收起"));
     minimizeButton_->setFixedSize(22, 22);
-    minimizeButton_->setIcon(makeShrinkIcon(16));
-    minimizeButton_->setIconSize(QSize(16, 16));
+    minimizeButton_->setIcon(makeShrinkIcon(14));
+    minimizeButton_->setIconSize(QSize(14, 14));
     minimizeButton_->setStyleSheet(
         "QToolButton { background-color: #2A3342; border: none; border-radius: 11px; }"
         "QToolButton:hover { background-color: #323C4E; }");
@@ -446,13 +489,13 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     header->addWidget(minimizeButton_, 0, Qt::AlignVCenter);
 
     menuButton_ = new QToolButton();
-    menuButton_->setText(QStringLiteral("≡"));
     menuButton_->setCursor(Qt::PointingHandCursor);
     menuButton_->setToolTip(QStringLiteral("菜单"));
     menuButton_->setFixedSize(22, 22);
+    menuButton_->setIcon(makeMenuIcon(14));
+    menuButton_->setIconSize(QSize(14, 14));
     menuButton_->setStyleSheet(
-        "QToolButton { color: #E6EDF5; background-color: #2A3342;"
-        " border: none; border-radius: 11px; font-size: 14px; font-weight: bold; }"
+        "QToolButton { background-color: #2A3342; border: none; border-radius: 11px; }"
         "QToolButton:hover { background-color: #323C4E; }");
     connect(menuButton_, &QToolButton::clicked, this, &TodoWidget::openMenu);
     header->addWidget(menuButton_, 0, Qt::AlignVCenter);
@@ -607,6 +650,12 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     connect(reminderTimer_, &QTimer::timeout, this, &TodoWidget::checkDueReminders);
     reminderTimer_->start();
 
+    // Edge auto-hide poll — cheap and avoids Qt's flaky enter/leave semantics
+    // on translucent frameless windows with child widgets.
+    hoverTimer_ = new QTimer(this);
+    hoverTimer_->setInterval(150);
+    connect(hoverTimer_, &QTimer::timeout, this, &TodoWidget::checkAutoHide);
+
     rebuildBackend();
     QTimer::singleShot(0, this, &TodoWidget::refresh);
 }
@@ -625,8 +674,15 @@ void TodoWidget::openMenu() {
     applyFrostedMenu(&menu);
     menu.addAction(QStringLiteral("立即刷新"), this, &TodoWidget::refresh);
     menu.addAction(QStringLiteral("设置…"), this, &TodoWidget::openSettings);
+    menu.addAction(QStringLiteral("关于…"), this, [this]() {
+        AboutDialog dlg(this);
+        dlg.exec();
+    });
     menu.addSeparator();
-    menu.addAction(QStringLiteral("退出"), qApp, &QApplication::quit);
+    menu.addAction(QStringLiteral("退出"), this, [this]() {
+        quitting_ = true;
+        qApp->quit();
+    });
     // Align the menu's right edge with the menu button's right edge.
     QSize mSize = menu.sizeHint();
     QPoint pos = menuButton_->mapToGlobal(
@@ -648,10 +704,17 @@ void TodoWidget::openSettings() {
     refresh();
 }
 
+void TodoWidget::updateExpandedMask() {
+    // Big window relies on DWM's own corner rounding (DWMWCP_ROUND), so we
+    // don't apply a setMask here — SetWindowRgn is ignored by DWM acrylic on
+    // layered windows anyway. Kept as a no-op for compat.
+    clearMask();
+}
+
 void TodoWidget::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
     if (!blurApplied_) {
-        WindowBlurHelper::enableBlurBehind(this, cfg_.dark);
+        WindowBlurHelper::enableBlurBehind(this, cfg_.dark, /*roundCorners=*/true);
         blurApplied_ = true;
     }
     // Hook into screen changes once the QWindow is available, so we can
@@ -679,8 +742,9 @@ void TodoWidget::showEvent(QShowEvent *e) {
 void TodoWidget::resizeEvent(QResizeEvent *e) {
     QWidget::resizeEvent(e);
     // Only record the "user intended" physical size on deliberate resizes.
-    // Ignore resizes we triggered ourselves in response to a screen change.
-    if (!inScreenChange_) {
+    // Ignore resizes we triggered ourselves in response to a screen change
+    // or while animating between states.
+    if (!inScreenChange_ && !animating_) {
         const qreal dpr = devicePixelRatioF();
         lockedPhysicalSize_ = QSize(
             qRound(e->size().width()  * dpr),
@@ -690,10 +754,15 @@ void TodoWidget::resizeEvent(QResizeEvent *e) {
 
 void TodoWidget::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
+    if (quitting_ || QCoreApplication::closingDown()) return;
     QTimer::singleShot(0, this, [this] { show(); raise(); });
 }
 
 void TodoWidget::closeEvent(QCloseEvent *e) {
+    if (quitting_ || QCoreApplication::closingDown()) {
+        e->accept();
+        return;
+    }
     e->ignore();
 }
 
@@ -710,6 +779,14 @@ void TodoWidget::mouseMoveEvent(QMouseEvent *e) {
         move(e->globalPosition().toPoint() - dragOffset_);
     }
     QWidget::mouseMoveEvent(e);
+}
+
+void TodoWidget::mouseReleaseEvent(QMouseEvent *e) {
+    if (dragging_ && e->button() == Qt::LeftButton) {
+        dragging_ = false;
+        snapToEdges();
+    }
+    QWidget::mouseReleaseEvent(e);
 }
 
 void TodoWidget::mouseDoubleClickEvent(QMouseEvent *e) {
@@ -780,25 +857,28 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
     p.fillRect(rect(), Qt::transparent);
     p.setCompositionMode(QPainter::CompositionMode_SourceOver);
 
-    if (minimized_) {
-        // ----- minimized mode: pill with count + caption -----
-        const qreal radius = rect().height() / 2.0;
-        QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+    if (minimized_ && !animating_) {
+        // ----- minimized pill: compact count + 2×2 caption -----
+        // Radius matches DWM DWMWCP_ROUND (~8 px) so the painted edge and
+        // DWM's clipped HWND edge align cleanly.
+        const qreal radius = 8.0;
+        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
 
-        // 1. Dark body — alpha bumped since we disable DWM blur in mini mode.
+        // 1. Frosted body — pill has blur re-enabled (respects setMask on
+        //    Win11 once the mask is applied before the blur flag), so a
+        //    low alpha lets the acrylic backdrop come through.
         QPainterPath body;
         body.addRoundedRect(r, radius, radius);
-        p.fillPath(body, QColor(18, 24, 36, 215));
+        p.fillPath(body, cfg_.dark ? QColor(18, 24, 36, 90)
+                                   : QColor(245, 248, 252, 110));
 
-        // 2. Priority-colored accent disc on the left (with number).
-        const qreal pad = 6.0;
+        // 2. Priority-colored disc on the left with the count.
+        const qreal pad = 5.0;
         const qreal disc = rect().height() - pad * 2.0;
         const QRectF discRect(r.left() + pad, r.top() + pad, disc, disc);
         p.setBrush(badgeColor());
         p.setPen(Qt::NoPen);
         p.drawEllipse(discRect);
-
-        // 3. Count number inside the disc.
         {
             QFont nf = font();
             nf.setBold(true);
@@ -808,34 +888,27 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
             p.drawText(discRect, Qt::AlignCenter, QString::number(count_));
         }
 
-        // 4. Caption on the right — "今日待办" / "双击展开" stacked.
-        const qreal textLeft = discRect.right() + 10;
-        const QRectF textRect(textLeft, r.top() + 4,
-                              r.right() - textLeft - 10, r.height() - 8);
+        // 3. 2×2 caption block — "今 日" / "待 办" — stays compact so the
+        //    pill can shrink below 100 px.
         {
-            QFont big = font();
-            big.setBold(true);
-            big.setPointSizeF(font().pointSizeF() + 1.0);
-            p.setFont(big);
+            QFont cf = font();
+            cf.setBold(true);
+            cf.setPointSizeF(font().pointSizeF() - 0.5);
+            p.setFont(cf);
             p.setPen(QColor(240, 244, 250, 240));
-            QRectF topRect = textRect;
-            topRect.setHeight(textRect.height() / 2.0 + 2);
-            p.drawText(topRect, Qt::AlignLeft | Qt::AlignBottom,
-                       QStringLiteral("今日待办"));
-        }
-        {
-            QFont sub = font();
-            sub.setPointSizeF(font().pointSizeF() - 1.5);
-            p.setFont(sub);
-            p.setPen(QColor(180, 195, 215, 170));
-            QRectF botRect = textRect;
-            botRect.setTop(textRect.top() + textRect.height() / 2.0 + 1);
-            p.drawText(botRect, Qt::AlignLeft | Qt::AlignTop,
-                       QStringLiteral("双击展开"));
+            const qreal textLeft = discRect.right() + 6;
+            const QRectF textRect(textLeft, r.top() + 2,
+                                  r.right() - textLeft - 8, r.height() - 4);
+            QRectF top = textRect;
+            top.setHeight(textRect.height() / 2.0);
+            QRectF bot = textRect;
+            bot.setTop(top.bottom());
+            p.drawText(top, Qt::AlignCenter, QStringLiteral("今日"));
+            p.drawText(bot, Qt::AlignCenter, QStringLiteral("待办"));
         }
 
-        // 5. Thin luminous edge.
-        QPen edge(QColor(255, 255, 255, 50));
+        // 4. Thin luminous edge.
+        QPen edge(QColor(255, 255, 255, 55));
         edge.setWidth(1);
         p.setPen(edge);
         p.setBrush(Qt::NoBrush);
@@ -845,7 +918,26 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
         return;
     }
 
-    const qreal radius = 12.0;
+    // Animation-only path: just the rounded body, no content.
+    if (animating_) {
+        const qreal animR = qMin<qreal>(8.0, rect().height() / 2.0);
+        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath body;
+        body.addRoundedRect(r, animR, animR);
+        p.fillPath(body, cfg_.dark ? QColor(18, 24, 36, 90)
+                                   : QColor(245, 248, 252, 100));
+        QPen edge(QColor(255, 255, 255, 45));
+        edge.setWidth(1);
+        p.setPen(edge);
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(body);
+        QWidget::paintEvent(e);
+        return;
+    }
+
+    // Paint radius matches DWM's DWMWCP_ROUND (~8 px on Win11) so the two
+    // edges align and no acrylic crescent leaks past the painted body.
+    const qreal radius = 8.0;
     QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
 
     // 2. Rounded translucent body (a single path → no seams). Very low alpha
@@ -853,7 +945,7 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
     //    frosted — only a faint dark tint on top of the blurred backdrop.
     QPainterPath body;
     body.addRoundedRect(r, radius, radius);
-    p.fillPath(body, cfg_.dark ? QColor(18, 24, 36, 45) : QColor(245, 248, 252, 55));
+    p.fillPath(body, cfg_.dark ? QColor(18, 24, 36, 28) : QColor(245, 248, 252, 40));
 
     // 3. Thin luminous edge.
     QPen edge(QColor(255, 255, 255, 40));
@@ -1055,60 +1147,195 @@ void TodoWidget::toggleMinimized() {
     setMinimizedMode(!minimized_);
 }
 
-void TodoWidget::setMinimizedMode(bool on) {
-    if (on == minimized_) return;
-    minimized_ = on;
+void TodoWidget::snapToEdges() {
+    // Decide whether the current window position should be snapped to a
+    // screen edge. Called after every drag release.
+    QScreen *scr = screen();
+    if (!scr) { dockedEdge_ = DockNone; hoverTimer_->stop(); return; }
+    const QRect avail = scr->availableGeometry();
+    const int threshold = 20;
 
-    const auto setVisibleChild = [&](QWidget *w) {
-        if (w) w->setVisible(!on);
-    };
-    setVisibleChild(titleLabel_);
-    setVisibleChild(minimizeButton_);
-    setVisibleChild(menuButton_);
-    setVisibleChild(badge_);          // we'll paint a big one ourselves
-    setVisibleChild(list_);
-    setVisibleChild(separator_);
-    setVisibleChild(localSectionLabel_);
-    setVisibleChild(localList_);
-    setVisibleChild(quickAdd_);
-    setVisibleChild(statusLabel_);
+    const QRect g = geometry();
+    DockEdge newEdge = DockNone;
+    QRect newGeom = g;
 
-    if (on) {
-        savedGeometry_ = geometry();
-        const int miniW = 148, miniH = 52;
-        setMinimumSize(miniW, miniH);
-        setMaximumSize(miniW, miniH);
-        // Anchor the mini pill to where the full window's top-right was.
-        const QRect g = savedGeometry_;
-        setGeometry(g.right() - miniW + 1, g.top(), miniW, miniH);
-
-        // Stadium-shaped window mask so the HWND itself is pill-shaped.
-        const int h = miniH;
-        const int w = miniW;
-        QRegion pill;
-        pill += QRegion(0, 0, h, h, QRegion::Ellipse);
-        pill += QRegion(w - h, 0, h, h, QRegion::Ellipse);
-        pill += QRect(h / 2, 0, w - h, h);
-        setMask(pill);
-
-        // DISABLE the acrylic blur: when minimized we don't want DWM drawing
-        // any backdrop behind us, because DWM's rectangular backdrop leaks
-        // past our pill-shaped paint and looks like a "second layer" at the
-        // corners. Our own painted translucent fill is enough for the pill.
-        WindowBlurHelper::disableBlurBehind(this);
-    } else {
-        clearMask();
-        setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-        setMinimumSize(220, 220);
-        if (savedGeometry_.isValid()) {
-            setGeometry(savedGeometry_);
-        } else {
-            resize(300, 400);
-        }
-        lockedPhysicalSize_ = size() * devicePixelRatioF();
-        // Re-enable the acrylic blur behind the big window.
-        WindowBlurHelper::enableBlurBehind(this, cfg_.dark);
+    if (g.left() - avail.left() <= threshold) {
+        newEdge = DockLeft;
+        newGeom.moveLeft(avail.left());
+    } else if (avail.right() - g.right() <= threshold) {
+        newEdge = DockRight;
+        newGeom.moveRight(avail.right());
+    } else if (g.top() - avail.top() <= threshold) {
+        newEdge = DockTop;
+        newGeom.moveTop(avail.top());
     }
+
+    if (newEdge != DockNone) {
+        setGeometry(newGeom);
+        dockedEdge_ = newEdge;
+        // When docked, savedGeometry_ stores the expanded shape at the edge
+        // so auto-hide / expand can round-trip.
+        if (!minimized_) savedGeometry_ = newGeom;
+        if (!hoverTimer_->isActive()) hoverTimer_->start();
+    } else {
+        dockedEdge_ = DockNone;
+        hoverTimer_->stop();
+        outsideSinceMs_ = 0;
+    }
+}
+
+QRect TodoWidget::dockedMiniRect(int miniW, int miniH) const {
+    QScreen *scr = screen();
+    if (!scr || dockedEdge_ == DockNone) {
+        const QRect g = savedGeometry_.isValid() ? savedGeometry_ : geometry();
+        return QRect(g.right() - miniW + 1, g.top(), miniW, miniH);
+    }
+    const QRect avail = scr->availableGeometry();
+    const QRect g = savedGeometry_.isValid() ? savedGeometry_ : geometry();
+
+    switch (dockedEdge_) {
+        case DockLeft: {
+            int y = g.top() + (g.height() - miniH) / 2;
+            y = qBound(avail.top(), y, avail.bottom() - miniH);
+            return QRect(avail.left(), y, miniW, miniH);
+        }
+        case DockRight: {
+            int y = g.top() + (g.height() - miniH) / 2;
+            y = qBound(avail.top(), y, avail.bottom() - miniH);
+            return QRect(avail.right() - miniW + 1, y, miniW, miniH);
+        }
+        case DockTop: {
+            int x = g.left() + (g.width() - miniW) / 2;
+            x = qBound(avail.left(), x, avail.right() - miniW);
+            return QRect(x, avail.top(), miniW, miniH);
+        }
+        default:
+            return QRect(g.right() - miniW + 1, g.top(), miniW, miniH);
+    }
+}
+
+void TodoWidget::checkAutoHide() {
+    if (dockedEdge_ == DockNone) return;
+    const QPoint cursor = QCursor::pos();
+    const bool inside = geometry().contains(cursor);
+
+    if (!minimized_) {
+        // Full window visible. If cursor is outside for long enough, collapse.
+        if (!inside) {
+            const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+            if (outsideSinceMs_ == 0) {
+                outsideSinceMs_ = nowMs;
+            } else if (nowMs - outsideSinceMs_ >= 500) {
+                setMinimizedMode(true);
+                outsideSinceMs_ = 0;
+            }
+        } else {
+            outsideSinceMs_ = 0;
+        }
+    } else {
+        // Pill at the edge. Cursor over pill → expand.
+        if (inside) {
+            setMinimizedMode(false);
+            outsideSinceMs_ = 0;
+        }
+    }
+}
+
+void TodoWidget::setContentVisible(bool visible) {
+    if (titleLabel_) titleLabel_->setVisible(visible);
+    if (minimizeButton_) minimizeButton_->setVisible(visible);
+    if (menuButton_) menuButton_->setVisible(visible);
+    if (badge_) badge_->setVisible(visible);
+    if (list_) list_->setVisible(visible);
+    if (separator_) separator_->setVisible(visible);
+    if (localSectionLabel_) localSectionLabel_->setVisible(visible);
+    if (quickAdd_) quickAdd_->setVisible(visible);
+    if (statusLabel_) statusLabel_->setVisible(visible);
+    if (localList_) {
+        if (!visible) {
+            localListWasVisible_ = localList_->isVisible();
+            localList_->setVisible(false);
+        } else {
+            localList_->setVisible(localListWasVisible_);
+        }
+    }
+}
+
+void TodoWidget::setMinimizedMode(bool on) {
+    // Already where we want to be — and no in-flight animation to redirect.
+    if (on == minimized_ && !animating_) return;
+    // Animation already heading in the requested direction.
+    if (on == minimized_) return;
+
+    // Cancel any in-flight animation (we might be reversing direction).
+    if (currentAnim_) {
+        currentAnim_->stop();
+        currentAnim_ = nullptr;
+    }
+
+    // Capture the expanded geometry right before we start shrinking.
+    if (on && !minimized_ && !animating_) {
+        savedGeometry_ = geometry();
+    }
+
+    // Desired state is applied immediately; paintEvent uses !animating_ to
+    // suppress "pill content" drawing until the animation finishes.
+    minimized_ = on;
+    animating_ = true;
+
+    setContentVisible(false);
+    clearMask();
+    setMinimumSize(0, 0);
+    setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+    // Disable the acrylic blur during the animation so the rectangular DWM
+    // backdrop doesn't leak past our rounded paint as the window resizes.
+    WindowBlurHelper::disableBlurBehind(this);
+
+    const int miniW = 96, miniH = 44;
+    QRect endRect;
+    if (on) {
+        endRect = dockedMiniRect(miniW, miniH);
+    } else {
+        endRect = savedGeometry_.isValid()
+                    ? savedGeometry_
+                    : QRect(geometry().topLeft(), QSize(300, 400));
+    }
+
+    auto *anim = new QPropertyAnimation(this, "geometry", this);
+    anim->setDuration(220);
+    anim->setStartValue(geometry());
+    anim->setEndValue(endRect);
+    anim->setEasingCurve(QEasingCurve::OutCubic);
+    connect(anim, &QPropertyAnimation::finished, this, [this]() {
+        animating_ = false;
+        currentAnim_ = nullptr;
+
+        if (minimized_) {
+            const int miniW = 96, miniH = 44;
+            setMinimumSize(miniW, miniH);
+            setMaximumSize(miniW, miniH);
+            // No mask: SetWindowRgn is ignored by DWM when acrylic is on a
+            // layered window. Instead, rely on DWM's own corner rounding
+            // (DWMWCP_ROUND, ~8 px) with a matching paint radius. The pill
+            // becomes a compact rounded rectangle — real frost, crisp edges.
+            clearMask();
+            WindowBlurHelper::enableBlurBehind(this, cfg_.dark,
+                                               /*roundCorners=*/true);
+        } else {
+            clearMask();
+            setMinimumSize(220, 220);
+            setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+            setContentVisible(true);
+            // Back to the big window: DWM rounds corners, paint radius 8
+            // matches.
+            WindowBlurHelper::enableBlurBehind(this, cfg_.dark,
+                                               /*roundCorners=*/true);
+            lockedPhysicalSize_ = size() * devicePixelRatioF();
+        }
+        update();
+    });
+    currentAnim_ = anim;
+    anim->start(QAbstractAnimation::DeleteWhenStopped);
     update();
 }
 

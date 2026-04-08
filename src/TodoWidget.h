@@ -16,6 +16,7 @@ class QToolButton;
 class QLineEdit;
 class QFrame;
 class QSystemTrayIcon;
+class QPropertyAnimation;
 class ITodoBackend;
 class CountBadge;
 
@@ -26,6 +27,8 @@ public:
 
     TodoWidget(Config cfg, BackendFactory factory, QWidget *parent = nullptr);
 
+    enum DockEdge { DockNone, DockLeft, DockRight, DockTop };
+
 protected:
     void showEvent(QShowEvent *e) override;
     void paintEvent(QPaintEvent *e) override;
@@ -34,6 +37,7 @@ protected:
     void mousePressEvent(QMouseEvent *e) override;
     void mouseMoveEvent(QMouseEvent *e) override;
     void mouseDoubleClickEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
     void resizeEvent(QResizeEvent *e) override;
     bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
 
@@ -44,6 +48,7 @@ private slots:
     void onQuickAdd();
     void toggleMinimized();
     void checkDueReminders();
+    void checkAutoHide();
 
 private:
     void applyItems(const QList<TodoItem> &remoteItems,
@@ -51,6 +56,10 @@ private:
     void populateList(QListWidget *list, const QList<TodoItem> &items);
     void rebuildBackend();
     void setMinimizedMode(bool minimized);
+    void setContentVisible(bool visible);
+    void snapToEdges();
+    void updateExpandedMask();
+    QRect dockedMiniRect(int miniW, int miniH) const;
     QColor badgeColor() const;
 
     Config cfg_;
@@ -88,7 +97,16 @@ private:
 
     // Minimized (pill-only) mode — double-click restores.
     bool  minimized_ = false;
+    bool  animating_ = false;
+    bool  quitting_ = false;   // set by the Exit menu so hide/close actually let us exit
     QRect savedGeometry_;
+    QPropertyAnimation *currentAnim_ = nullptr;
+    bool localListWasVisible_ = false;
+
+    // Edge-dock + auto-hide.
+    DockEdge dockedEdge_ = DockNone;
+    QTimer *hoverTimer_ = nullptr;
+    qint64 outsideSinceMs_ = 0;
 };
 
 #endif

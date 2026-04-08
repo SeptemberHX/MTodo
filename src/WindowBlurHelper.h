@@ -4,7 +4,10 @@
 #include <QWidget>
 
 namespace WindowBlurHelper {
-    void enableBlurBehind(QWidget *widget, bool dark);
+    // roundCorners: true → DWM clips the HWND to rounded corners (~8 px).
+    //               false → DWM doesn't round. Caller is expected to supply
+    //               its own shape via QWidget::setMask().
+    void enableBlurBehind(QWidget *widget, bool dark, bool roundCorners = true);
     void disableBlurBehind(QWidget *widget);
 }
 

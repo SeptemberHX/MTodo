@@ -14,6 +14,9 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QShowEvent>
+#include <QMouseEvent>
+#include <QToolButton>
+#include <QApplication>
 #include "WindowBlurHelper.h"
 
 // Colors borrowed from MPaste's settings QSS (solid hex, not rgba-with-alpha).
@@ -121,8 +124,9 @@ SettingsDialog::SettingsDialog(const Config &cfg, QWidget *parent)
     setModal(true);
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground);
+    setFont(QApplication::font());
     setStyleSheet(QString::fromUtf8(kSettingsQss));
-    resize(440, 380);
+    resize(440, 400);
     buildUi();
     loadFromConfig();
 }
@@ -155,8 +159,50 @@ void SettingsDialog::paintEvent(QPaintEvent *e) {
 
 void SettingsDialog::buildUi() {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(18, 18, 18, 18);
+    root->setContentsMargins(14, 10, 14, 14);
     root->setSpacing(10);
+
+    // ---- Title bar with drag area + close button ----
+    titleBar_ = new QWidget();
+    titleBar_->setObjectName(QStringLiteral("titleBar"));
+    titleBar_->setFixedHeight(30);
+    titleBar_->setCursor(Qt::SizeAllCursor);
+    auto *tb = new QHBoxLayout(titleBar_);
+    tb->setContentsMargins(4, 0, 0, 0);
+    tb->setSpacing(6);
+
+    auto *titleLabel = new QLabel(QStringLiteral("设置"));
+    {
+        QFont f = titleLabel->font();
+        f.setBold(true);
+        f.setPointSizeF(f.pointSizeF() + 0.5);
+        titleLabel->setFont(f);
+        titleLabel->setStyleSheet("color: #E6EDF5; background: transparent;");
+    }
+    tb->addWidget(titleLabel);
+    tb->addStretch();
+
+    auto *closeBtn = new QToolButton();
+    closeBtn->setText(QStringLiteral("×"));
+    closeBtn->setFocusPolicy(Qt::NoFocus);
+    closeBtn->setCursor(Qt::PointingHandCursor);
+    closeBtn->setFixedSize(22, 22);
+    closeBtn->setStyleSheet(
+        "QToolButton {"
+        "  color: #E6EDF5;"
+        "  background-color: transparent;"
+        "  border: none;"
+        "  border-radius: 11px;"
+        "  font-size: 16px;"
+        "  font-weight: bold;"
+        "}"
+        "QToolButton:hover {"
+        "  background-color: #C13B3B;"
+        "  color: white;"
+        "}");
+    connect(closeBtn, &QToolButton::clicked, this, &QDialog::reject);
+    tb->addWidget(closeBtn);
+    root->addWidget(titleBar_);
 
     auto *topRow = new QHBoxLayout();
     topRow->addWidget(new QLabel(QStringLiteral("后台类型:")));
@@ -229,4 +275,27 @@ void SettingsDialog::onAccept() {
     cfg_.refreshSeconds = refreshSpin_->value();
     cfg_.dark = darkCheck_->isChecked();
     accept();
+}
+
+void SettingsDialog::mousePressEvent(QMouseEvent *e) {
+    if (e->button() == Qt::LeftButton && titleBar_ &&
+        titleBar_->geometry().contains(e->position().toPoint())) {
+        dragging_ = true;
+        dragOffset_ = e->globalPosition().toPoint() - frameGeometry().topLeft();
+    }
+    QDialog::mousePressEvent(e);
+}
+
+void SettingsDialog::mouseMoveEvent(QMouseEvent *e) {
+    if (dragging_ && (e->buttons() & Qt::LeftButton)) {
+        move(e->globalPosition().toPoint() - dragOffset_);
+    }
+    QDialog::mouseMoveEvent(e);
+}
+
+void SettingsDialog::mouseReleaseEvent(QMouseEvent *e) {
+    if (e->button() == Qt::LeftButton) {
+        dragging_ = false;
+    }
+    QDialog::mouseReleaseEvent(e);
 }

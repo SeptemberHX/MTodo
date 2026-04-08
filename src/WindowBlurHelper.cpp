@@ -45,6 +45,19 @@ void WindowBlurHelper::disableBlurBehind(QWidget *widget) {
 #ifdef Q_OS_WIN
     if (!widget) return;
     HWND hwnd = reinterpret_cast<HWND>(widget->winId());
+
+    // Ensure Windows 11 doesn't draw a visible border/caption outline on the
+    // bare HWND. DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE.
+    {
+        constexpr DWORD DWMWA_BORDER_COLOR_ = 34;
+        constexpr COLORREF DWMWA_COLOR_NONE_ = 0xFFFFFFFE;
+        COLORREF border = DWMWA_COLOR_NONE_;
+        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR_, &border, sizeof(border));
+        // Also make sure DWM doesn't round the HWND rect behind us.
+        DWORD preference = 1; // DWMWCP_DONOTROUND
+        DwmSetWindowAttribute(hwnd, 33, &preference, sizeof(preference));
+    }
+
     auto user32 = GetModuleHandleW(L"user32.dll");
     if (!user32) return;
     auto setWCA = reinterpret_cast<pfnSetWindowCompositionAttribute>(
@@ -62,7 +75,7 @@ void WindowBlurHelper::disableBlurBehind(QWidget *widget) {
 #endif
 }
 
-void WindowBlurHelper::enableBlurBehind(QWidget *widget, bool dark) {
+void WindowBlurHelper::enableBlurBehind(QWidget *widget, bool dark, bool roundCorners) {
 #ifdef Q_OS_WIN
     if (!widget) return;
     HWND hwnd = reinterpret_cast<HWND>(widget->winId());
@@ -70,8 +83,16 @@ void WindowBlurHelper::enableBlurBehind(QWidget *widget, bool dark) {
     MARGINS margins = {-1, -1, -1, -1};
     DwmExtendFrameIntoClientArea(hwnd, &margins);
 
-    DWORD preference = 2; // DWMWCP_ROUND
+    DWORD preference = roundCorners ? 2 /*DWMWCP_ROUND*/ : 1 /*DWMWCP_DONOTROUND*/;
     DwmSetWindowAttribute(hwnd, 33, &preference, sizeof(preference));
+
+    // Hide the Windows 11 subtle border stroke around the HWND rect.
+    {
+        constexpr DWORD DWMWA_BORDER_COLOR_ = 34;
+        constexpr COLORREF DWMWA_COLOR_NONE_ = 0xFFFFFFFE;
+        COLORREF border = DWMWA_COLOR_NONE_;
+        DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR_, &border, sizeof(border));
+    }
 
     auto user32 = GetModuleHandleW(L"user32.dll");
     if (!user32) return;
