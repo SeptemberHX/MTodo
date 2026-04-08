@@ -44,6 +44,7 @@ set(MTODO_SOURCES
         src/AboutDialog.cpp
         src/LocalTodoStore.h
         src/LocalTodoStore.cpp
+        src/AppIcon.h
 )
 
 add_executable(MTodo ${MTODO_SOURCES})
@@ -55,6 +56,39 @@ target_link_libraries(MTodo
         Qt::Widgets
         Qt::Network
 )
+
+# --- Windows .ico + resource compilation ---------------------------------
+# Build a tiny helper that renders the in-app logo as a multi-size .ico,
+# generate it at build time, and compile it into the exe via an .rc file.
+# This is what makes Explorer / Task Manager / Alt-Tab show a real icon.
+if (WIN32)
+    add_executable(gen_icon tools/gen_icon.cpp)
+    target_link_libraries(gen_icon PRIVATE Qt::Core Qt::Gui)
+    target_include_directories(gen_icon PRIVATE src)
+
+    set(MTODO_ICO  "${CMAKE_BINARY_DIR}/mtodo.ico")
+    set(MTODO_RC   "${CMAKE_BINARY_DIR}/mtodo.rc")
+
+    add_custom_command(
+            OUTPUT "${MTODO_ICO}"
+            COMMAND $<TARGET_FILE:gen_icon> "${MTODO_ICO}"
+            DEPENDS gen_icon
+            COMMENT "Generating mtodo.ico ..."
+            VERBATIM
+    )
+
+    # windres / rc needs the .ico path relative to the .rc file, so put it
+    # in the same directory.
+    file(WRITE "${MTODO_RC}" "IDI_ICON1 ICON \"mtodo.ico\"\n")
+    set_source_files_properties("${MTODO_RC}"
+            PROPERTIES OBJECT_DEPENDS "${MTODO_ICO}")
+
+    target_sources(MTodo PRIVATE "${MTODO_RC}")
+
+    # Ensure the .ico exists before MTodo tries to compile the .rc.
+    add_custom_target(mtodo_icon_gen DEPENDS "${MTODO_ICO}")
+    add_dependencies(MTodo mtodo_icon_gen)
+endif ()
 
 if (WIN32)
     target_link_libraries(MTodo dwmapi user32)

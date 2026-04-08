@@ -5,6 +5,7 @@
 #include "SettingsDialog.h"
 #include "AboutDialog.h"
 #include "LocalTodoStore.h"
+#include "AppIcon.h"
 
 #include <QLabel>
 #include <QListWidget>
@@ -161,25 +162,6 @@ void saveNotifiedForDate(const QDate &date, const QSet<QString> &ids) {
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
     f.write(QJsonDocument(root).toJson());
     f.close();
-}
-
-// Generate a simple "checklist" tray icon at startup so we don't need a
-// resource file.
-QIcon makeAppIcon() {
-    QPixmap pm(64, 64);
-    pm.fill(Qt::transparent);
-    QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.setBrush(QColor(45, 127, 211));
-    p.setPen(Qt::NoPen);
-    p.drawRoundedRect(QRectF(4, 4, 56, 56), 12, 12);
-    QPen pen(Qt::white, 6);
-    pen.setCapStyle(Qt::RoundCap);
-    pen.setJoinStyle(Qt::RoundJoin);
-    p.setPen(pen);
-    p.drawLine(QPointF(18, 34), QPointF(28, 44));
-    p.drawLine(QPointF(28, 44), QPointF(46, 22));
-    return QIcon(pm);
 }
 
 // Paint an "arrows pointing inward" shrink icon at multiple physical sizes
@@ -456,6 +438,16 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     setMinimumSize(220, 220);
     resize(300, 400);
 
+    // Window icon — shows in Alt-Tab and Task Manager for this process.
+    setWindowIcon(makeAppIconMulti());
+
+    // Restore the saved expanded-window geometry if we have one.
+    if (cfg_.windowGeometry.isValid()) {
+        resize(cfg_.windowGeometry.size());
+        move(cfg_.windowGeometry.topLeft());
+        savedGeometry_ = cfg_.windowGeometry;
+    }
+
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(6, 6, 8, 6);
     root->setSpacing(4);
@@ -619,24 +611,43 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     connect(timer_, &QTimer::timeout, this, &TodoWidget::refresh);
     timer_->start();
 
-    // System tray for due-time notifications.
+    // System tray for due-time notifications and a right-click menu.
     if (QSystemTrayIcon::isSystemTrayAvailable()) {
         tray_ = new QSystemTrayIcon(this);
-        tray_->setIcon(makeAppIcon());
+        tray_->setIcon(makeAppIconMulti());
         tray_->setToolTip(QStringLiteral("MTodo"));
-        // Clicking the balloon or the tray icon restores / focuses the widget.
-        connect(tray_, &QSystemTrayIcon::messageClicked, this, [this]() {
+
+        const auto bringToFront = [this]() {
             if (minimized_) setMinimizedMode(false);
+            if (!isVisible()) show();
             raise();
             activateWindow();
+        };
+
+        auto *trayMenu = new QMenu(this);
+        applyFrostedMenu(trayMenu);
+        trayMenu->addAction(QStringLiteral("显示"), this, bringToFront);
+        trayMenu->addAction(QStringLiteral("立即刷新"), this, &TodoWidget::refresh);
+        trayMenu->addAction(QStringLiteral("设置…"), this, &TodoWidget::openSettings);
+        trayMenu->addAction(QStringLiteral("关于…"), this, [this]() {
+            AboutDialog dlg(this);
+            dlg.exec();
         });
+        trayMenu->addSeparator();
+        trayMenu->addAction(QStringLiteral("退出"), this, [this]() {
+            quitting_ = true;
+            saveWindowState();
+            qApp->quit();
+        });
+        tray_->setContextMenu(trayMenu);
+
+        // Clicking the balloon or the tray icon restores / focuses the widget.
+        connect(tray_, &QSystemTrayIcon::messageClicked, this, bringToFront);
         connect(tray_, &QSystemTrayIcon::activated, this,
-                [this](QSystemTrayIcon::ActivationReason reason) {
+                [bringToFront](QSystemTrayIcon::ActivationReason reason) {
                     if (reason == QSystemTrayIcon::Trigger ||
                         reason == QSystemTrayIcon::DoubleClick) {
-                        if (minimized_) setMinimizedMode(false);
-                        raise();
-                        activateWindow();
+                        bringToFront();
                     }
                 });
         tray_->show();
@@ -658,6 +669,29 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
 
     rebuildBackend();
     QTimer::singleShot(0, this, &TodoWidget::refresh);
+
+    // Restore edge-dock state (enables auto-hide on mouse leave).
+    if (cfg_.dockEdge >= 1 && cfg_.dockEdge <= 3) {
+        dockedEdge_ = static_cast<DockEdge>(cfg_.dockEdge);
+        if (hoverTimer_ && !hoverTimer_->isActive()) hoverTimer_->start();
+    }
+
+    // Restore minimized-form state after the initial show/layout settles.
+    if (cfg_.wasMinimized) {
+        QTimer::singleShot(0, this, [this]() { setMinimizedMode(true); });
+    }
+}
+
+void TodoWidget::saveWindowState() {
+    // Always store the last-known expanded geometry, not the pill's geom.
+    const QRect g = (minimized_ || animating_)
+                        ? savedGeometry_
+                        : geometry();
+    if (g.isValid()) cfg_.windowGeometry = g;
+    cfg_.wasMinimized = minimized_;
+    cfg_.dockEdge = static_cast<int>(dockedEdge_);
+    QString err;
+    cfg_.save(&err);
 }
 
 void TodoWidget::rebuildBackend() {
@@ -681,6 +715,7 @@ void TodoWidget::openMenu() {
     menu.addSeparator();
     menu.addAction(QStringLiteral("退出"), this, [this]() {
         quitting_ = true;
+        saveWindowState();
         qApp->quit();
     });
     // Align the menu's right edge with the menu button's right edge.
@@ -693,11 +728,16 @@ void TodoWidget::openMenu() {
 void TodoWidget::openSettings() {
     SettingsDialog dlg(cfg_, this);
     if (dlg.exec() != QDialog::Accepted) return;
-    cfg_ = dlg.result();
+    const Config next = dlg.result();
+    const bool autoStartChanged = next.autoStart != cfg_.autoStart;
+    cfg_ = next;
     QString err;
     if (!cfg_.save(&err)) {
         QMessageBox::warning(this, "MTodo", err);
         return;
+    }
+    if (autoStartChanged) {
+        Config::applyAutoStart(cfg_.autoStart);
     }
     timer_->setInterval(std::max(15, cfg_.refreshSeconds) * 1000);
     rebuildBackend();

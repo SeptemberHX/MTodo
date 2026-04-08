@@ -2,6 +2,7 @@
 #define MTODO_CONFIG_H
 
 #include <QString>
+#include <QRect>
 
 struct Config {
     QString backend = "kodbox"; // future: other backends
@@ -11,10 +12,22 @@ struct Config {
     int refreshSeconds = 300;
     bool dark = true;
 
+    // Auto-launch at Windows startup (registry Run entry).
+    bool autoStart = false;
+
+    // Remembered window form + placement — applied at next launch.
+    QRect windowGeometry;      // expanded geometry
+    bool  wasMinimized = false; // was collapsed to mini pill
+    int   dockEdge = 0;        // 0=none, 1=left, 2=right, 3=top
+
     static QString defaultPath();
     static Config loadOrCreateDefault(QString *errorOut = nullptr);
     bool save(QString *errorOut = nullptr) const;
     bool isConfigured() const;
+
+    // Apply the autoStart flag to the Windows registry Run key. No-op on
+    // non-Windows platforms.
+    static void applyAutoStart(bool enable);
 };
 
 #endif

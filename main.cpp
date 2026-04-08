@@ -7,6 +7,7 @@
 #include "src/Config.h"
 #include "src/KodBoxBackend.h"
 #include "src/TodoWidget.h"
+#include "src/AppIcon.h"
 
 static ITodoBackend *createBackend(const Config &cfg) {
     if (!cfg.isConfigured()) return nullptr;
@@ -65,6 +66,7 @@ QToolTip {
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     QApplication::setQuitOnLastWindowClosed(false);
+    QApplication::setWindowIcon(makeAppIconMulti());
 
     // Unified UI font: Microsoft YaHei (微软雅黑) with sensible fallbacks.
     // YaHei renders visually larger than Segoe UI at the same point size,

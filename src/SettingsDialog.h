@@ -46,6 +46,7 @@ private:
     // Common
     QSpinBox *refreshSpin_ = nullptr;
     QCheckBox *darkCheck_ = nullptr;
+    QCheckBox *autoStartCheck_ = nullptr;
 
     // Drag support on the title bar.
     QWidget *titleBar_ = nullptr;

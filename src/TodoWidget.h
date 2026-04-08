@@ -59,6 +59,7 @@ private:
     void setContentVisible(bool visible);
     void snapToEdges();
     void updateExpandedMask();
+    void saveWindowState();
     QRect dockedMiniRect(int miniW, int miniH) const;
     QColor badgeColor() const;
 

@@ -7,6 +7,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QUrl>
+#include <QSettings>
+#include <QCoreApplication>
 
 QString Config::defaultPath() {
     QString home = QDir::homePath();
@@ -51,6 +53,17 @@ Config Config::loadOrCreateDefault(QString *errorOut) {
     cfg.password = o.value("password").toString();
     cfg.refreshSeconds = o.value("refreshSeconds").toInt(300);
     cfg.dark = o.value("dark").toBool(true);
+    cfg.autoStart = o.value("autoStart").toBool(false);
+    cfg.wasMinimized = o.value("wasMinimized").toBool(false);
+    cfg.dockEdge = o.value("dockEdge").toInt(0);
+    if (o.contains("windowGeometry")) {
+        const auto wg = o.value("windowGeometry").toObject();
+        cfg.windowGeometry = QRect(
+            wg.value("x").toInt(),
+            wg.value("y").toInt(),
+            wg.value("width").toInt(300),
+            wg.value("height").toInt(400));
+    }
     return cfg;
 }
 
@@ -68,11 +81,42 @@ bool Config::save(QString *errorOut) const {
         {"username", username},
         {"password", password},
         {"refreshSeconds", refreshSeconds},
-        {"dark", dark}
+        {"dark", dark},
+        {"autoStart", autoStart},
+        {"wasMinimized", wasMinimized},
+        {"dockEdge", dockEdge}
     };
+    if (windowGeometry.isValid()) {
+        QJsonObject wg{
+            {"x", windowGeometry.x()},
+            {"y", windowGeometry.y()},
+            {"width", windowGeometry.width()},
+            {"height", windowGeometry.height()}
+        };
+        obj["windowGeometry"] = wg;
+    }
     f.write(QJsonDocument(obj).toJson());
     f.close();
     return true;
+}
+
+void Config::applyAutoStart(bool enable) {
+#ifdef Q_OS_WIN
+    QSettings s(QStringLiteral(
+                    "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\"
+                    "CurrentVersion\\Run"),
+                QSettings::NativeFormat);
+    if (enable) {
+        QString path = QCoreApplication::applicationFilePath();
+        path.replace(QLatin1Char('/'), QLatin1Char('\\'));
+        s.setValue(QStringLiteral("MTodo"),
+                   QStringLiteral("\"") + path + QStringLiteral("\""));
+    } else {
+        s.remove(QStringLiteral("MTodo"));
+    }
+#else
+    Q_UNUSED(enable);
+#endif
 }
 
 bool Config::isConfigured() const {

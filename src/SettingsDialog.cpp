@@ -237,6 +237,8 @@ void SettingsDialog::buildUi() {
     cf->addRow(QStringLiteral("刷新间隔:"), refreshSpin_);
     darkCheck_ = new QCheckBox(QStringLiteral("深色主题"));
     cf->addRow(QString(), darkCheck_);
+    autoStartCheck_ = new QCheckBox(QStringLiteral("开机自启动"));
+    cf->addRow(QString(), autoStartCheck_);
     root->addWidget(common);
 
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -259,6 +261,7 @@ void SettingsDialog::loadFromConfig() {
 
     refreshSpin_->setValue(cfg_.refreshSeconds);
     darkCheck_->setChecked(cfg_.dark);
+    autoStartCheck_->setChecked(cfg_.autoStart);
 }
 
 void SettingsDialog::onBackendChanged(int index) {
@@ -274,6 +277,7 @@ void SettingsDialog::onAccept() {
     }
     cfg_.refreshSeconds = refreshSpin_->value();
     cfg_.dark = darkCheck_->isChecked();
+    cfg_.autoStart = autoStartCheck_->isChecked();
     accept();
 }
 
