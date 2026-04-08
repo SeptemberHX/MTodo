@@ -1,0 +1,113 @@
+#include "LocalTodoStore.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QDateTime>
+#include <QUuid>
+#include <algorithm>
+
+namespace LocalTodoStore {
+
+QString defaultPath() {
+    return QDir::homePath() + "/.mtodo/local.json";
+}
+
+static QJsonArray loadAll() {
+    QFile f(defaultPath());
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    const auto doc = QJsonDocument::fromJson(f.readAll());
+    f.close();
+    return doc.array();
+}
+
+static void saveAll(const QJsonArray &arr) {
+    const QString path = defaultPath();
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile f(path);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
+    f.write(QJsonDocument(arr).toJson());
+    f.close();
+}
+
+QList<TodoItem> loadForDate(const QDate &date) {
+    QList<TodoItem> out;
+    const QString want = date.toString(Qt::ISODate);
+    for (const auto &v : loadAll()) {
+        const auto o = v.toObject();
+        const bool done = o.value("done").toBool();
+        if (!done) {
+            // Undone: keep if its target date is the requested date.
+            if (o.value("date").toString() != want) continue;
+        } else {
+            // Done: keep only if completed on the requested date.
+            const QString doneAt = o.value("doneAt").toString();
+            if (doneAt.isEmpty()) continue;
+            QDate completedOn = QDateTime::fromString(doneAt, Qt::ISODate).date();
+            if (!completedOn.isValid())
+                completedOn = QDate::fromString(doneAt, Qt::ISODate);
+            if (completedOn != date) continue;
+        }
+
+        TodoItem t;
+        t.id = o.value("id").toString();
+        t.name = o.value("name").toString();
+        t.projectName = QStringLiteral("本地");
+        t.priority = 5;
+        t.local = true;
+        t.done = done;
+        out.append(t);
+    }
+    // Keep insertion order within each group, undone first then done.
+    std::stable_sort(out.begin(), out.end(),
+                     [](const TodoItem &a, const TodoItem &b) {
+                         return !a.done && b.done;
+                     });
+    return out;
+}
+
+void add(const QString &name, const QDate &date) {
+    auto arr = loadAll();
+    QJsonObject o;
+    o["id"] = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    o["name"] = name;
+    o["date"] = date.toString(Qt::ISODate);
+    o["createdAt"] = QDateTime::currentDateTime().toString(Qt::ISODate);
+    o["done"] = false;
+    arr.append(o);
+    saveAll(arr);
+}
+
+void setDone(const QString &id, bool done) {
+    auto arr = loadAll();
+    QJsonArray next;
+    for (const auto &v : arr) {
+        auto o = v.toObject();
+        if (o.value("id").toString() == id) {
+            o["done"] = done;
+            if (done) {
+                o["doneAt"] = QDateTime::currentDateTime().toString(Qt::ISODate);
+            } else {
+                o.remove("doneAt");
+            }
+        }
+        next.append(o);
+    }
+    saveAll(next);
+}
+
+void remove(const QString &id) {
+    auto arr = loadAll();
+    QJsonArray next;
+    for (const auto &v : arr) {
+        const auto o = v.toObject();
+        if (o.value("id").toString() == id) continue;
+        next.append(o);
+    }
+    saveAll(next);
+}
+
+} // namespace LocalTodoStore
