@@ -14,6 +14,10 @@
 
 #include "WindowBlurHelper.h"
 
+#ifdef Q_OS_WIN
+#  include <windows.h>
+#endif
+
 static const char *kToastQss = R"(
 ReminderToast { background: transparent; }
 ReminderToast QLabel { color: #E6EDF5; background: transparent; }
@@ -136,6 +140,14 @@ void ReminderToast::popup() {
     show();
     raise();
     startDismissTimer();
+
+    // Play the system notification chime so the reminder is audible even
+    // when the user isn't looking at the screen.
+#ifdef Q_OS_WIN
+    MessageBeep(MB_ICONASTERISK);
+#else
+    QApplication::beep();
+#endif
 }
 
 void ReminderToast::showEvent(QShowEvent *e) {

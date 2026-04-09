@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 set(_VERSION_MAJOR 0)
-set(_VERSION_MINOR 1)
+set(_VERSION_MINOR 2)
 set(_VERSION_PATCH 0)
 set(VERSION "${_VERSION_MAJOR}.${_VERSION_MINOR}.${_VERSION_PATCH}")
 
@@ -62,6 +62,12 @@ set(MTODO_SOURCES
 
 add_executable(MTodo ${MTODO_SOURCES})
 target_compile_definitions(MTodo PRIVATE MTODO_VERSION="${VERSION}")
+
+# Hide the console window in Release builds — keep it in Debug for
+# qInfo / qWarning output.
+if (WIN32 AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set_target_properties(MTodo PROPERTIES WIN32_EXECUTABLE TRUE)
+endif ()
 target_include_directories(MTodo PRIVATE src)
 target_link_libraries(MTodo
         Qt::Core

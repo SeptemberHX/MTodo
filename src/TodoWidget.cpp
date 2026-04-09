@@ -41,6 +41,7 @@
 #include <QShortcut>
 #include <QKeySequence>
 #include <QSystemTrayIcon>
+#include <QFileSystemWatcher>
 #include <QIcon>
 #include <QPixmap>
 #include <QPropertyAnimation>
@@ -367,6 +368,31 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     deepseek_ = new DeepSeekClient(this);
     deepseek_->setApiKey(cfg_.deepseekApiKey);
 
+    // Watch the local-todo JSON file so that changes from external sync
+    // tools (OneDrive, Syncthing, …) or manual edits trigger a refresh.
+    localFileWatcher_ = new QFileSystemWatcher(this);
+    localFileWatcher_->addPath(LocalTodoStore::defaultPath());
+    localFileDebounce_ = new QTimer(this);
+    localFileDebounce_->setSingleShot(true);
+    localFileDebounce_->setInterval(300);
+    connect(localFileDebounce_, &QTimer::timeout,
+            this, &TodoWidget::refresh);
+    connect(localFileWatcher_, &QFileSystemWatcher::fileChanged,
+            this, [this](const QString &path) {
+        // Atomic writes (write-to-temp then rename) remove the old inode
+        // from the watch list. Re-add after a short delay so the new file
+        // has settled on disk.
+        if (!localFileWatcher_->files().contains(path)) {
+            QTimer::singleShot(200, this, [this, path]() {
+                if (localFileWatcher_)
+                    localFileWatcher_->addPath(path);
+            });
+        }
+        // Debounce: sync tools may touch the file multiple times in quick
+        // succession (write temp, rename, set attrs).
+        localFileDebounce_->start();
+    });
+
     // Bottom row: status text on the left, ≡ menu button on the right.
     {
         auto *bottomRow = new QHBoxLayout();
@@ -378,6 +404,21 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         statusLabel_->setStyleSheet(
             "color: rgba(255,255,255,140); font-size: 10px; padding: 0 2px;");
         bottomRow->addWidget(statusLabel_, 1, Qt::AlignVCenter);
+
+        refreshBtn_ = new QToolButton();
+        auto *refreshBtn = refreshBtn_;
+        refreshBtn->setCursor(Qt::PointingHandCursor);
+        refreshBtn->setToolTip(QStringLiteral("立即刷新"));
+        refreshBtn->setFixedSize(22, 22);
+        refreshBtn->setText(QStringLiteral("↻"));
+        refreshBtn->setStyleSheet(
+            "QToolButton { color: #A8BCCF; background-color: #2A3342;"
+            " border: none; border-radius: 11px; font-size: 14px; }"
+            "QToolButton:hover { color: #E6EDF5; background-color: #323C4E; }");
+        connect(refreshBtn, &QToolButton::clicked,
+                this, &TodoWidget::refresh);
+        bottomRow->addWidget(refreshBtn, 0, Qt::AlignVCenter);
+
         bottomRow->addWidget(menuButton_, 0, Qt::AlignVCenter);
         root->addLayout(bottomRow);
     }
@@ -561,6 +602,12 @@ void TodoWidget::openSettings() {
     }
     if (localPathChanged) {
         LocalTodoStore::setOverridePath(cfg_.localTodoPath);
+        // Move the file watcher to the new path.
+        if (localFileWatcher_) {
+            const QStringList old = localFileWatcher_->files();
+            if (!old.isEmpty()) localFileWatcher_->removePaths(old);
+            localFileWatcher_->addPath(LocalTodoStore::defaultPath());
+        }
     }
     if (deepseek_) deepseek_->setApiKey(cfg_.deepseekApiKey);
     if (aiParseBtn_) aiParseBtn_->setEnabled(!cfg_.deepseekApiKey.isEmpty());
@@ -1172,25 +1219,6 @@ void TodoWidget::checkDueReminders() {
                 });
 
         toast->popup();
-
-        // Also fire a quiet tray balloon so the user gets a notification
-        // even if their focus is on another monitor where the toast isn't
-        // visible.
-        if (tray_) {
-            QString body;
-            if (t.startTime.isValid())
-                body = t.startTime.toString("HH:mm");
-            if (t.endTime.isValid() && t.endTime != t.startTime)
-                body += "-" + t.endTime.toString("HH:mm");
-            if (!t.projectName.isEmpty()) {
-                if (!body.isEmpty()) body += "  ·  ";
-                body += t.projectName;
-            }
-            if (body.isEmpty()) body = t.name;
-            tray_->showMessage(QStringLiteral("该开始: ") + t.name, body,
-                               QSystemTrayIcon::Information, 8000);
-        }
-
         notifiedIds_.insert(t.id);
         changed = true;
     }
@@ -1410,6 +1438,7 @@ void TodoWidget::setContentVisible(bool visible) {
     if (localSectionLabel_) localSectionLabel_->setVisible(visible);
     if (quickAdd_) quickAdd_->setVisible(visible);
     if (aiParseBtn_) aiParseBtn_->setVisible(visible);
+    if (refreshBtn_) refreshBtn_->setVisible(visible);
     if (statusLabel_) statusLabel_->setVisible(visible);
     if (localList_) {
         if (!visible) {

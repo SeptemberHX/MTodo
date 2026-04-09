@@ -96,11 +96,14 @@ private:
     QFrame *separator_;
     QLineEdit *quickAdd_;
     QToolButton *aiParseBtn_ = nullptr;
+    QToolButton *refreshBtn_ = nullptr;
     DeepSeekClient *deepseek_ = nullptr;
     QLabel *statusLabel_;
     QTimer *timer_;
     QTimer *reminderTimer_ = nullptr;
     QTimer *persistTimer_ = nullptr;
+    QFileSystemWatcher *localFileWatcher_ = nullptr;
+    QTimer *localFileDebounce_ = nullptr;
     QSystemTrayIcon *tray_ = nullptr;
 
     // Reminder state.
