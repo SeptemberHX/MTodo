@@ -1476,9 +1476,11 @@ void TodoWidget::setMinimizedMode(bool on) {
     clearMask();
     setMinimumSize(0, 0);
     setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-    // Disable the acrylic blur during the animation so the rectangular DWM
-    // backdrop doesn't leak past our rounded paint as the window resizes.
-    WindowBlurHelper::disableBlurBehind(this);
+    // Keep the acrylic blur ON during the animation. Disabling and
+    // re-enabling it caused DWM to sometimes cache ACCENT_DISABLED so
+    // the pill never regained its frosted look. The trade-off is a brief
+    // (~220 ms) rectangular acrylic leak at the corners while the window
+    // resizes, which is barely perceptible.
 
     const int miniW = 96, miniH = 44;
     QRect endRect;
