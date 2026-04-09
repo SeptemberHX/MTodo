@@ -58,6 +58,53 @@
 #  include <dwmapi.h>
 #endif
 
+namespace {
+
+QColor windowBodyColor(bool dark, bool opaqueFallback, int translucentAlpha,
+                       int opaqueAlpha = 236) {
+    if (dark) {
+        return opaqueFallback ? QColor(24, 31, 43, opaqueAlpha)
+                              : QColor(18, 24, 36, translucentAlpha);
+    }
+    return opaqueFallback ? QColor(245, 248, 252, 245)
+                          : QColor(245, 248, 252, translucentAlpha);
+}
+
+QColor windowEdgeColor(bool opaqueFallback, int translucentAlpha) {
+    return opaqueFallback ? QColor(255, 255, 255, 72)
+                          : QColor(255, 255, 255, translucentAlpha);
+}
+
+Qt::Edges resizeEdgesForPos(const QRect &rect, const QPoint &pos, int bw) {
+    const bool left   = pos.x() >= 0 && pos.x() < bw;
+    const bool right  = pos.x() <= rect.width() && pos.x() >= rect.width() - bw;
+    const bool top    = pos.y() >= 0 && pos.y() < bw;
+    const bool bottom = pos.y() <= rect.height() && pos.y() >= rect.height() - bw;
+
+    // Match the Windows behavior: only edges resize, not corners.
+    if ((left || right) && (top || bottom)) return Qt::Edges();
+
+    Qt::Edges edges;
+    if (left)   edges |= Qt::LeftEdge;
+    if (right)  edges |= Qt::RightEdge;
+    if (top)    edges |= Qt::TopEdge;
+    if (bottom) edges |= Qt::BottomEdge;
+    return edges;
+}
+
+bool widgetTreeUnderMouse(const QWidget *widget) {
+    if (!widget || !widget->isVisible()) return false;
+    if (widget->underMouse()) return true;
+    const auto children =
+        widget->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly);
+    for (const QWidget *child : children) {
+        if (widgetTreeUnderMouse(child)) return true;
+    }
+    return false;
+}
+
+} // namespace
+
 TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     : QWidget(parent), cfg_(std::move(cfg)), factory_(std::move(factory)) {
     setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool |
@@ -790,6 +837,15 @@ void TodoWidget::closeEvent(QCloseEvent *e) {
 
 void TodoWidget::mousePressEvent(QMouseEvent *e) {
     if (e->button() == Qt::LeftButton) {
+#ifndef Q_OS_WIN
+        if (!minimized_ && windowHandle()) {
+            const Qt::Edges edges = resizeEdgesForPos(rect(), e->position().toPoint(), 6);
+            if (edges != Qt::Edges() && windowHandle()->startSystemResize(edges)) {
+                e->accept();
+                return;
+            }
+        }
+#endif
         dragging_ = true;
         dragOffset_ = e->globalPosition().toPoint() - frameGeometry().topLeft();
     }
@@ -797,6 +853,18 @@ void TodoWidget::mousePressEvent(QMouseEvent *e) {
 }
 
 void TodoWidget::mouseMoveEvent(QMouseEvent *e) {
+#ifndef Q_OS_WIN
+    if (!dragging_ && !minimized_) {
+        const Qt::Edges edges = resizeEdgesForPos(rect(), e->position().toPoint(), 6);
+        if (edges == Qt::LeftEdge || edges == Qt::RightEdge) {
+            setCursor(Qt::SizeHorCursor);
+        } else if (edges == Qt::TopEdge || edges == Qt::BottomEdge) {
+            setCursor(Qt::SizeVerCursor);
+        } else {
+            unsetCursor();
+        }
+    }
+#endif
     if (dragging_ && (e->buttons() & Qt::LeftButton)) {
         move(e->globalPosition().toPoint() - dragOffset_);
     }
@@ -870,6 +938,7 @@ QColor TodoWidget::badgeColor() const {
 void TodoWidget::paintEvent(QPaintEvent *e) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
+    const bool opaqueFallback = WindowBlurHelper::useOpaqueFallback();
 
     // 1. Clear every pixel to true transparent so the square corners outside
     //    our rounded shape don't show any residual/stale layer. Combined with
@@ -891,8 +960,7 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
         //    low alpha lets the acrylic backdrop come through.
         QPainterPath body;
         body.addRoundedRect(r, radius, radius);
-        p.fillPath(body, cfg_.dark ? QColor(18, 24, 36, 90)
-                                   : QColor(245, 248, 252, 110));
+        p.fillPath(body, windowBodyColor(cfg_.dark, opaqueFallback, 90, 232));
 
         // 2. Priority-colored disc on the left with the count.
         const qreal pad = 5.0;
@@ -939,7 +1007,7 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
         }
 
         // 4. Thin luminous edge.
-        QPen edge(QColor(255, 255, 255, 55));
+        QPen edge(windowEdgeColor(opaqueFallback, 55));
         edge.setWidth(1);
         p.setPen(edge);
         p.setBrush(Qt::NoBrush);
@@ -955,9 +1023,8 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
         const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
         QPainterPath body;
         body.addRoundedRect(r, animR, animR);
-        p.fillPath(body, cfg_.dark ? QColor(18, 24, 36, 90)
-                                   : QColor(245, 248, 252, 100));
-        QPen edge(QColor(255, 255, 255, 45));
+        p.fillPath(body, windowBodyColor(cfg_.dark, opaqueFallback, 90, 232));
+        QPen edge(windowEdgeColor(opaqueFallback, 45));
         edge.setWidth(1);
         p.setPen(edge);
         p.setBrush(Qt::NoBrush);
@@ -976,10 +1043,10 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
     //    frosted — only a faint dark tint on top of the blurred backdrop.
     QPainterPath body;
     body.addRoundedRect(r, radius, radius);
-    p.fillPath(body, cfg_.dark ? QColor(18, 24, 36, 28) : QColor(245, 248, 252, 40));
+    p.fillPath(body, windowBodyColor(cfg_.dark, opaqueFallback, 28, 236));
 
     // 3. Thin luminous edge.
-    QPen edge(QColor(255, 255, 255, 40));
+    QPen edge(windowEdgeColor(opaqueFallback, 40));
     edge.setWidth(1);
     p.setPen(edge);
     p.setBrush(Qt::NoBrush);
@@ -1469,8 +1536,9 @@ void TodoWidget::checkAutoHide() {
     // the cursor is over the QMenu which is a separate top-level window,
     // so geometry().contains(cursor) returns false and would collapse us.
     if (QApplication::activePopupWidget()) return;
-    const QPoint cursor = QCursor::pos();
-    const bool inside = geometry().contains(cursor);
+    const bool inside = WindowBlurHelper::useOpaqueFallback()
+        ? widgetTreeUnderMouse(this)
+        : geometry().contains(QCursor::pos());
 
     if (!minimized_) {
         // Full window visible. If cursor is outside for long enough, collapse.

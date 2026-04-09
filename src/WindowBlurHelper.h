@@ -9,6 +9,10 @@ namespace WindowBlurHelper {
     //               its own shape via QWidget::setMask().
     void enableBlurBehind(QWidget *widget, bool dark, bool roundCorners = true);
     void disableBlurBehind(QWidget *widget);
+
+    // Ubuntu has no equivalent of the Windows DWM acrylic path used by this
+    // app, so frosted surfaces need an opaque painted fallback there.
+    bool useOpaqueFallback();
 }
 
 #endif

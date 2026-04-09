@@ -159,6 +159,7 @@ void ReminderToast::showEvent(QShowEvent *e) {
 void ReminderToast::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
+    const bool opaqueFallback = WindowBlurHelper::useOpaqueFallback();
 
     p.setCompositionMode(QPainter::CompositionMode_Clear);
     p.fillRect(rect(), Qt::transparent);
@@ -168,8 +169,10 @@ void ReminderToast::paintEvent(QPaintEvent *) {
     QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
     QPainterPath body;
     body.addRoundedRect(r, radius, radius);
-    p.fillPath(body, QColor(18, 24, 36, 45));
-    p.setPen(QColor(255, 255, 255, 45));
+    p.fillPath(body, opaqueFallback ? QColor(24, 31, 43, 236)
+                                    : QColor(18, 24, 36, 45));
+    p.setPen(opaqueFallback ? QColor(255, 255, 255, 72)
+                            : QColor(255, 255, 255, 45));
     p.setBrush(Qt::NoBrush);
     p.drawPath(body);
 }
