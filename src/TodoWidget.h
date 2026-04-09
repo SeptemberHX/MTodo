@@ -39,6 +39,7 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *e) override;
     void resizeEvent(QResizeEvent *e) override;
+    void moveEvent(QMoveEvent *e) override;
     bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
 
 private slots:
@@ -80,6 +81,7 @@ private:
     QLabel *statusLabel_;
     QTimer *timer_;
     QTimer *reminderTimer_ = nullptr;
+    QTimer *persistTimer_ = nullptr;
     QSystemTrayIcon *tray_ = nullptr;
 
     // Reminder state.

@@ -94,9 +94,13 @@ int main(int argc, char *argv[]) {
 
     auto *w = new TodoWidget(cfg, &createBackend);
 
-    if (auto *scr = QGuiApplication::primaryScreen()) {
-        const QRect g = scr->availableGeometry();
-        w->move(g.right() - w->width() - 24, g.top() + 60);
+    // Only fall back to a default top-right placement when the config has
+    // no remembered geometry — otherwise the constructor's restore wins.
+    if (!cfg.windowGeometry.isValid()) {
+        if (auto *scr = QGuiApplication::primaryScreen()) {
+            const QRect g = scr->availableGeometry();
+            w->move(g.right() - w->width() - 24, g.top() + 60);
+        }
     }
     w->show();
 

@@ -302,8 +302,23 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     // Edge auto-hide poll — cheap and avoids Qt's flaky enter/leave semantics
     // on translucent frameless windows with child widgets.
     hoverTimer_ = new QTimer(this);
-    hoverTimer_->setInterval(150);
+    hoverTimer_->setInterval(60);
     connect(hoverTimer_, &QTimer::timeout, this, &TodoWidget::checkAutoHide);
+
+    // Debounced window-state persistence — fires 800 ms after the last
+    // move/resize/dock/minimise change so config.json reflects the latest
+    // layout even if the user exits via the taskbar / task manager instead
+    // of the explicit 退出 menu.
+    persistTimer_ = new QTimer(this);
+    persistTimer_->setSingleShot(true);
+    persistTimer_->setInterval(800);
+    connect(persistTimer_, &QTimer::timeout,
+            this, &TodoWidget::saveWindowState);
+
+    // Final safety net: flush state when the event loop is about to quit
+    // (covers normal close paths that bypass the 退出 menu).
+    connect(qApp, &QCoreApplication::aboutToQuit,
+            this, &TodoWidget::saveWindowState);
 
     rebuildBackend();
     QTimer::singleShot(0, this, &TodoWidget::refresh);
@@ -427,6 +442,14 @@ void TodoWidget::resizeEvent(QResizeEvent *e) {
         lockedPhysicalSize_ = QSize(
             qRound(e->size().width()  * dpr),
             qRound(e->size().height() * dpr));
+        if (persistTimer_) persistTimer_->start();
+    }
+}
+
+void TodoWidget::moveEvent(QMoveEvent *e) {
+    QWidget::moveEvent(e);
+    if (!animating_ && !inScreenChange_ && persistTimer_) {
+        persistTimer_->start();
     }
 }
 
@@ -877,6 +900,7 @@ void TodoWidget::snapToEdges() {
         hoverTimer_->stop();
         outsideSinceMs_ = 0;
     }
+    if (persistTimer_) persistTimer_->start();
 }
 
 QRect TodoWidget::dockedMiniRect(int miniW, int miniH) const {
@@ -916,11 +940,13 @@ void TodoWidget::checkAutoHide() {
 
     if (!minimized_) {
         // Full window visible. If cursor is outside for long enough, collapse.
+        // Short debounce (~60ms = one extra poll) just to avoid flicker on
+        // the exact edge; anything more feels laggy.
         if (!inside) {
             const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
             if (outsideSinceMs_ == 0) {
                 outsideSinceMs_ = nowMs;
-            } else if (nowMs - outsideSinceMs_ >= 500) {
+            } else if (nowMs - outsideSinceMs_ >= 60) {
                 setMinimizedMode(true);
                 outsideSinceMs_ = 0;
             }
@@ -1028,6 +1054,7 @@ void TodoWidget::setMinimizedMode(bool on) {
                                                /*roundCorners=*/true);
             lockedPhysicalSize_ = size() * devicePixelRatioF();
         }
+        if (persistTimer_) persistTimer_->start();
         update();
     });
     currentAnim_ = anim;
