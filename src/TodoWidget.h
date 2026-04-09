@@ -18,6 +18,7 @@ class QTimer;
 class QToolButton;
 class QLineEdit;
 class QFrame;
+class QFileSystemWatcher;
 class QSystemTrayIcon;
 class QPropertyAnimation;
 class ITodoBackend;
