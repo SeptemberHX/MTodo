@@ -3,6 +3,8 @@
 
 #include <QWidget>
 #include <QDate>
+#include <QDateTime>
+#include <QHash>
 #include <QList>
 #include <QSet>
 #include <QString>
@@ -85,6 +87,7 @@ private:
     QToolButton *nextDayBtn_ = nullptr;
     QLabel *overdueLabel_ = nullptr;    // "逾期 N"
     QListWidget *overdueList_ = nullptr;
+    QFrame *overdueSeparator_ = nullptr;
     QListWidget *list_;        // backend / synced items in range
     QListWidget *localList_;   // local-only items
     QLabel *localSectionLabel_;
@@ -99,8 +102,12 @@ private:
     // Reminder state.
     QList<TodoItem> lastRemoteItems_;
     QSet<QString> notifiedIds_;
+    // "Snooze 10 min" puts the id here with a target time; the reminder
+    // check refuses to fire again until that moment has passed.
+    QHash<QString, QDateTime> snoozedUntil_;
 
     int count_ = 0;
+    int overdueCount_ = 0;
     int topPriority_ = 5;
     QPoint dragOffset_;
     bool dragging_ = false;

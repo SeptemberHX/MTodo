@@ -166,14 +166,16 @@ void KodBoxBackend::fetchTaskList(const QDate &date, FetchCallback cb) {
             // Compare by local calendar date. A missing bound collapses the
             // range to the other bound (single-day task). Include items
             // whose range contains `date` OR whose range already ended
-            // before `date` — those are "overdue" and the UI surfaces them
-            // in a dedicated section above the normal list.
+            // before *today* — "overdue" is defined relative to the real
+            // current date, not the viewed date, so looking at tomorrow
+            // doesn't mark today's still-running tasks as overdue.
+            const QDate today = QDate::currentDate();
             QDate startDate = item.startTime.isValid() ? item.startTime.date() : QDate();
             QDate endDate   = item.endTime.isValid()   ? item.endTime.date()   : QDate();
             if (!startDate.isValid()) startDate = endDate;
             if (!endDate.isValid())   endDate   = startDate;
             const bool inRange = (date >= startDate && date <= endDate);
-            const bool overdue = endDate.isValid() && endDate < date;
+            const bool overdue = endDate.isValid() && endDate < today;
             if (!inRange && !overdue) continue;
             result.push_back(item);
         }

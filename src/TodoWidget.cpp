@@ -10,6 +10,7 @@
 #include "IconFactory.h"
 #include "FrostedMenu.h"
 #include "ReminderStore.h"
+#include "ReminderToast.h"
 
 #include <QLabel>
 #include <QListWidget>
@@ -82,6 +83,68 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     f.setBold(true);
     titleLabel_->setFont(f);
     header->addWidget(titleLabel_, 0, Qt::AlignVCenter);
+
+    // Date switcher sits right next to the title: ◀ MM/dd ▶.
+    viewDate_ = QDate::currentDate();
+    {
+        const QString chevronStyle =
+            "QToolButton {"
+            "  color: rgba(200, 212, 228, 180);"
+            "  background: transparent;"
+            "  border: none;"
+            "  padding: 0;"
+            "  font-size: 11px;"
+            "}"
+            "QToolButton:hover { color: #E6EDF5; }";
+
+        prevDayBtn_ = new QToolButton();
+        prevDayBtn_->setText(QStringLiteral("◀"));
+        prevDayBtn_->setCursor(Qt::PointingHandCursor);
+        prevDayBtn_->setFocusPolicy(Qt::NoFocus);
+        prevDayBtn_->setFixedSize(16, 18);
+        prevDayBtn_->setStyleSheet(chevronStyle);
+        prevDayBtn_->setToolTip(QStringLiteral("前一天"));
+        connect(prevDayBtn_, &QToolButton::clicked, this, [this]() {
+            viewDate_ = viewDate_.addDays(-1);
+            updateDateLabel();
+            refresh();
+        });
+
+        dateLabel_ = new QLabel();
+        dateLabel_->setAlignment(Qt::AlignCenter);
+        dateLabel_->setCursor(Qt::PointingHandCursor);
+        dateLabel_->setToolTip(QStringLiteral("点击回到今天"));
+        dateLabel_->setStyleSheet(
+            "color: rgba(230, 237, 245, 220); background: transparent;"
+            " font-size: 11px; padding: 0 1px;");
+        dateLabel_->installEventFilter(this);
+        dateLabel_->setAttribute(Qt::WA_Hover);
+
+        nextDayBtn_ = new QToolButton();
+        nextDayBtn_->setText(QStringLiteral("▶"));
+        nextDayBtn_->setCursor(Qt::PointingHandCursor);
+        nextDayBtn_->setFocusPolicy(Qt::NoFocus);
+        nextDayBtn_->setFixedSize(16, 18);
+        nextDayBtn_->setStyleSheet(chevronStyle);
+        nextDayBtn_->setToolTip(QStringLiteral("后一天"));
+        connect(nextDayBtn_, &QToolButton::clicked, this, [this]() {
+            viewDate_ = viewDate_.addDays(1);
+            updateDateLabel();
+            refresh();
+        });
+
+        // Tight sub-layout so the chevrons sit right next to the label
+        // regardless of the header's own spacing.
+        auto *dateNav = new QHBoxLayout();
+        dateNav->setContentsMargins(0, 0, 0, 0);
+        dateNav->setSpacing(0);
+        dateNav->addWidget(prevDayBtn_, 0, Qt::AlignVCenter);
+        dateNav->addWidget(dateLabel_, 0, Qt::AlignVCenter);
+        dateNav->addWidget(nextDayBtn_, 0, Qt::AlignVCenter);
+        header->addSpacing(4);
+        header->addLayout(dateNav);
+        updateDateLabel();
+    }
     header->addStretch();
 
     badge_ = new CountBadge();
@@ -118,6 +181,8 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
             this, &TodoWidget::toggleMinimized);
     header->addWidget(minimizeButton_, 0, Qt::AlignVCenter);
 
+    // Menu button is constructed here so its slots are wired, but it's
+    // added to the BOTTOM status row instead of the top header.
     menuButton_ = new QToolButton();
     menuButton_->setCursor(Qt::PointingHandCursor);
     menuButton_->setToolTip(QStringLiteral("菜单"));
@@ -128,71 +193,8 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         "QToolButton { background-color: #2A3342; border: none; border-radius: 11px; }"
         "QToolButton:hover { background-color: #323C4E; }");
     connect(menuButton_, &QToolButton::clicked, this, &TodoWidget::openMenu);
-    header->addWidget(menuButton_, 0, Qt::AlignVCenter);
+
     root->addLayout(header);
-
-    // --- Date switcher row: ◀  今天 MM/dd  ▶ -------------------------------
-    viewDate_ = QDate::currentDate();
-    {
-        auto *dateRow = new QHBoxLayout();
-        dateRow->setContentsMargins(2, 0, 2, 2);
-        dateRow->setSpacing(4);
-
-        const QString chevronStyle =
-            "QToolButton {"
-            "  color: rgba(200, 212, 228, 180);"
-            "  background: transparent;"
-            "  border: none;"
-            "  padding: 0;"
-            "  font-size: 12px;"
-            "}"
-            "QToolButton:hover { color: #E6EDF5; }";
-
-        prevDayBtn_ = new QToolButton();
-        prevDayBtn_->setText(QStringLiteral("◀"));
-        prevDayBtn_->setCursor(Qt::PointingHandCursor);
-        prevDayBtn_->setFocusPolicy(Qt::NoFocus);
-        prevDayBtn_->setFixedSize(22, 18);
-        prevDayBtn_->setStyleSheet(chevronStyle);
-        prevDayBtn_->setToolTip(QStringLiteral("前一天"));
-        connect(prevDayBtn_, &QToolButton::clicked, this, [this]() {
-            viewDate_ = viewDate_.addDays(-1);
-            updateDateLabel();
-            refresh();
-        });
-
-        dateLabel_ = new QLabel();
-        dateLabel_->setAlignment(Qt::AlignCenter);
-        dateLabel_->setCursor(Qt::PointingHandCursor);
-        dateLabel_->setToolTip(QStringLiteral("点击回到今天"));
-        dateLabel_->setStyleSheet(
-            "color: rgba(230, 237, 245, 220); background: transparent;"
-            " font-size: 11px; padding: 0 6px;");
-        dateLabel_->installEventFilter(this);
-        // Click the label to jump back to today.
-        dateLabel_->setAttribute(Qt::WA_Hover);
-
-        nextDayBtn_ = new QToolButton();
-        nextDayBtn_->setText(QStringLiteral("▶"));
-        nextDayBtn_->setCursor(Qt::PointingHandCursor);
-        nextDayBtn_->setFocusPolicy(Qt::NoFocus);
-        nextDayBtn_->setFixedSize(22, 18);
-        nextDayBtn_->setStyleSheet(chevronStyle);
-        nextDayBtn_->setToolTip(QStringLiteral("后一天"));
-        connect(nextDayBtn_, &QToolButton::clicked, this, [this]() {
-            viewDate_ = viewDate_.addDays(1);
-            updateDateLabel();
-            refresh();
-        });
-
-        dateRow->addStretch();
-        dateRow->addWidget(prevDayBtn_);
-        dateRow->addWidget(dateLabel_);
-        dateRow->addWidget(nextDayBtn_);
-        dateRow->addStretch();
-        root->addLayout(dateRow);
-        updateDateLabel();
-    }
 
     // --- Overdue section (hidden when empty) -------------------------------
     overdueLabel_ = new QLabel(QStringLiteral("逾期"));
@@ -223,6 +225,15 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     overdueList_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     overdueList_->setVisible(false);
     root->addWidget(overdueList_, 0);
+
+    // Red-tinted divider between the overdue section and the main list.
+    overdueSeparator_ = new QFrame();
+    overdueSeparator_->setFrameShape(QFrame::NoFrame);
+    overdueSeparator_->setFixedHeight(1);
+    overdueSeparator_->setAttribute(Qt::WA_StyledBackground, true);
+    overdueSeparator_->setStyleSheet("background-color: rgba(255, 255, 255, 35);");
+    overdueSeparator_->setVisible(false);
+    root->addWidget(overdueSeparator_);
 
     list_ = new QListWidget();
     list_->setSelectionMode(QAbstractItemView::NoSelection);
@@ -306,11 +317,20 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     connect(quickAdd_, &QLineEdit::returnPressed, this, &TodoWidget::onQuickAdd);
     root->addWidget(quickAdd_);
 
-    statusLabel_ = new QLabel();
-    statusLabel_->setWordWrap(false);
-    statusLabel_->setStyleSheet(
-        "color: rgba(255,255,255,140); font-size: 10px; padding: 0 2px;");
-    root->addWidget(statusLabel_);
+    // Bottom row: status text on the left, ≡ menu button on the right.
+    {
+        auto *bottomRow = new QHBoxLayout();
+        bottomRow->setContentsMargins(0, 0, 0, 0);
+        bottomRow->setSpacing(6);
+
+        statusLabel_ = new QLabel();
+        statusLabel_->setWordWrap(false);
+        statusLabel_->setStyleSheet(
+            "color: rgba(255,255,255,140); font-size: 10px; padding: 0 2px;");
+        bottomRow->addWidget(statusLabel_, 1, Qt::AlignVCenter);
+        bottomRow->addWidget(menuButton_, 0, Qt::AlignVCenter);
+        root->addLayout(bottomRow);
+    }
 
     const QString fg = cfg_.dark ? "rgba(240,244,250,230)" : "rgba(25,28,35,230)";
     // Scope selectors to TodoWidget so child dialogs (QMessageBox, SettingsDialog)
@@ -393,9 +413,10 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     reminderTimer_->start();
 
     // Edge auto-hide poll — cheap and avoids Qt's flaky enter/leave semantics
-    // on translucent frameless windows with child widgets.
+    // on translucent frameless windows with child widgets. 100 ms keeps
+    // CPU usage negligible while still reacting within ~200 ms end-to-end.
     hoverTimer_ = new QTimer(this);
-    hoverTimer_->setInterval(60);
+    hoverTimer_->setInterval(100);
     connect(hoverTimer_, &QTimer::timeout, this, &TodoWidget::checkAutoHide);
 
     // Debounced window-state persistence — fires 800 ms after the last
@@ -464,10 +485,12 @@ void TodoWidget::openMenu() {
         saveWindowState();
         qApp->quit();
     });
-    // Align the menu's right edge with the menu button's right edge.
-    QSize mSize = menu.sizeHint();
-    QPoint pos = menuButton_->mapToGlobal(
-        QPoint(menuButton_->width() - mSize.width(), menuButton_->height() + 4));
+    // Open the menu ABOVE the button (aligning its right edge with the
+    // button's right edge) — the button now lives at the bottom-right of
+    // the window, so dropping below would fall off the screen.
+    const QSize mSize = menu.sizeHint();
+    const QPoint pos = menuButton_->mapToGlobal(
+        QPoint(menuButton_->width() - mSize.width(), -mSize.height() - 4));
     menu.exec(pos);
 }
 
@@ -715,14 +738,13 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
             p.drawText(discRect, Qt::AlignCenter, QString::number(count_));
         }
 
-        // 3. 2×2 caption block — "今 日" / "待 办" — stays compact so the
-        //    pill can shrink below 100 px.
+        // 3. 2×2 caption block — "今日 / 待办" normally, or "今日 / 逾期 M"
+        //    when there are overdue items. The overdue line is red.
         {
             QFont cf = font();
             cf.setBold(true);
             cf.setPointSizeF(font().pointSizeF() - 0.5);
             p.setFont(cf);
-            p.setPen(QColor(240, 244, 250, 240));
             const qreal textLeft = discRect.right() + 6;
             const QRectF textRect(textLeft, r.top() + 2,
                                   r.right() - textLeft - 8, r.height() - 4);
@@ -730,8 +752,18 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
             top.setHeight(textRect.height() / 2.0);
             QRectF bot = textRect;
             bot.setTop(top.bottom());
+
+            p.setPen(QColor(240, 244, 250, 240));
             p.drawText(top, Qt::AlignCenter, QStringLiteral("今日"));
-            p.drawText(bot, Qt::AlignCenter, QStringLiteral("待办"));
+
+            if (overdueCount_ > 0) {
+                p.setPen(QColor(255, 118, 100, 240));
+                p.drawText(bot, Qt::AlignCenter,
+                           QStringLiteral("逾期%1").arg(overdueCount_));
+            } else {
+                p.setPen(QColor(240, 244, 250, 240));
+                p.drawText(bot, Qt::AlignCenter, QStringLiteral("待办"));
+            }
         }
 
         // 4. Thin luminous edge.
@@ -888,14 +920,26 @@ void TodoWidget::applyItems(const QList<TodoItem> &remoteItems,
     lastRemoteItems_ = remoteItems;
     topPriority_ = 9;
 
-    // Split backend items into overdue (end < view date) and in-range.
+    // Split backend items into overdue and in-range. "Overdue" is defined
+    // relative to TODAY (not the viewed date): a task is only overdue if
+    // its deadline has actually passed. Today's still-running tasks are
+    // never overdue, even when the user is viewing 明天 — and the bucket
+    // stays stable as the user pages through days, so items don't
+    // flip-flop between sections.
+    const QDate today = QDate::currentDate();
     QList<TodoItem> overdue;
     QList<TodoItem> inRange;
     for (const auto &t : remoteItems) {
         const QDate endD = t.endTime.isValid() ? t.endTime.date() :
                            (t.startTime.isValid() ? t.startTime.date() : QDate());
-        if (endD.isValid() && endD < viewDate_) overdue.append(t);
-        else inRange.append(t);
+        const QDate startD = t.startTime.isValid() ? t.startTime.date() : endD;
+        const bool overlapsView = startD.isValid() && endD.isValid() &&
+                                  viewDate_ >= startD && viewDate_ <= endD;
+        if (overlapsView) {
+            inRange.append(t);
+        } else if (endD.isValid() && endD < today) {
+            overdue.append(t);
+        }
     }
 
     // Badge count: only UNFINISHED items contribute. Backend items are
@@ -906,19 +950,31 @@ void TodoWidget::applyItems(const QList<TodoItem> &remoteItems,
 
     // --- Overdue section --------------------------------------------------
     populateList(overdueList_, overdue);
-    const int overdueRows = overdue.size();
+    overdueCount_ = overdue.size();
+    const bool showOverdue = overdueCount_ > 0;
     overdueLabel_->setText(
-        overdueRows > 0 ? QStringLiteral("逾期 %1").arg(overdueRows)
-                        : QStringLiteral("逾期"));
-    overdueLabel_->setVisible(overdueRows > 0);
+        showOverdue ? QStringLiteral("逾期 %1").arg(overdueCount_)
+                    : QStringLiteral("逾期"));
+
     // Cap the overdue list at ~3 rows of remote height (~38 px each), the
     // excess scrolls so it can never push the main list off-screen.
     const int kOverdueCapPx = 38 * 3 + 4;
-    const int overdueH = overdueRows == 0 ? 0
-                                           : qMin(kOverdueCapPx, overdueRows * 38 + 4);
+    const int overdueH = showOverdue
+                             ? qMin(kOverdueCapPx, overdueCount_ * 38 + 4)
+                             : 0;
     overdueList_->setMinimumHeight(0);
     overdueList_->setMaximumHeight(overdueH);
-    overdueList_->setVisible(overdueRows > 0);
+
+    // Visibility is only applied when the big-window chrome is actually
+    // on-screen. Otherwise the minimized-mode pill briefly shows the
+    // overdue list between the constructor's initial paint and the
+    // setContentVisible(false) that enters pill mode.
+    const bool chromeVisible = !minimized_ && !animating_;
+    if (chromeVisible) {
+        overdueLabel_->setVisible(showOverdue);
+        overdueList_->setVisible(showOverdue);
+        overdueSeparator_->setVisible(showOverdue);
+    }
 
     // --- In-range (viewed day) section ------------------------------------
     populateList(list_, inRange);
@@ -943,7 +999,9 @@ void TodoWidget::applyItems(const QList<TodoItem> &remoteItems,
                                            : qMin(kLocalCapPx, localRows * 28 + 4);
     localList_->setMinimumHeight(0);
     localList_->setMaximumHeight(preferredH);
-    localList_->setVisible(localRows > 0);
+    if (chromeVisible) {
+        localList_->setVisible(localRows > 0);
+    }
 
     badge_->setState(count_, badgeColor());
     checkDueReminders();
@@ -951,12 +1009,12 @@ void TodoWidget::applyItems(const QList<TodoItem> &remoteItems,
 }
 
 void TodoWidget::checkDueReminders() {
-    if (!tray_) return;
     const QDate today = QDate::currentDate();
     // Midnight roll-over: start tomorrow fresh.
     static QDate lastNotifiedDate = today;
     if (today != lastNotifiedDate) {
         notifiedIds_ = ReminderStore::loadForDate(today);
+        snoozedUntil_.clear();
         lastNotifiedDate = today;
     }
 
@@ -967,6 +1025,14 @@ void TodoWidget::checkDueReminders() {
         if (t.done) continue;
         if (!t.hasSpecificTime) continue;     // skip all-day tasks
         if (!t.startTime.isValid()) continue;
+
+        // Honor an active snooze (set by the toast's "稍后 10 分" button).
+        const auto snIt = snoozedUntil_.constFind(t.id);
+        if (snIt != snoozedUntil_.constEnd()) {
+            if (now < snIt.value()) continue;
+            snoozedUntil_.remove(t.id);
+        }
+
         if (notifiedIds_.contains(t.id)) continue;
 
         const qint64 msPast = t.startTime.msecsTo(now);
@@ -981,21 +1047,67 @@ void TodoWidget::checkDueReminders() {
             continue;
         }
 
-        QString title = QStringLiteral("该开始: ") + t.name;
-        QString body;
-        if (t.hasSpecificTime) {
-            body = t.startTime.toString("HH:mm");
-            if (t.endTime.isValid() && t.endTime != t.startTime) {
-                body += "-" + t.endTime.toString("HH:mm");
-            }
-        }
-        if (!t.projectName.isEmpty()) {
-            if (!body.isEmpty()) body += "  ·  ";
-            body += t.projectName;
-        }
-        if (body.isEmpty()) body = t.name;
+        // Capture the id/name so the toast's callbacks survive the row
+        // being destroyed by a later refresh.
+        const QString taskId = t.id;
+        const QString projectId = t.projectId;
+        const QString baseUrl = cfg_.baseUrl;
 
-        tray_->showMessage(title, body, QSystemTrayIcon::Information, 10000);
+        auto *toast = new ReminderToast(t);
+        connect(toast, &ReminderToast::markDoneRequested, this,
+                [this, taskId]() {
+                    if (!backend_) return;
+                    backend_->setTaskDone(taskId, true,
+                        [this](bool ok, const QString &err) {
+                            if (!ok) {
+                                statusLabel_->setText(
+                                    QStringLiteral("更新失败: ") + err);
+                            } else {
+                                statusLabel_->setText(
+                                    QStringLiteral("已标记为完成"));
+                                refresh();
+                            }
+                        });
+                });
+        connect(toast, &ReminderToast::snoozeRequested, this,
+                [this, taskId]() {
+                    // Push the next reminder 10 minutes into the future.
+                    snoozedUntil_[taskId] =
+                        QDateTime::currentDateTime().addSecs(10 * 60);
+                    notifiedIds_.remove(taskId);
+                    ReminderStore::saveForDate(QDate::currentDate(), notifiedIds_);
+                });
+        connect(toast, &ReminderToast::openRequested, this,
+                [baseUrl, projectId, taskId]() {
+                    QString url = baseUrl;
+                    while (url.endsWith(QLatin1Char('/'))) url.chop(1);
+                    if (!projectId.isEmpty() && !taskId.isEmpty()) {
+                        url += QStringLiteral("/#project/%1&id=%2")
+                                   .arg(projectId, taskId);
+                    }
+                    QDesktopServices::openUrl(QUrl(url));
+                });
+
+        toast->popup();
+
+        // Also fire a quiet tray balloon so the user gets a notification
+        // even if their focus is on another monitor where the toast isn't
+        // visible.
+        if (tray_) {
+            QString body;
+            if (t.startTime.isValid())
+                body = t.startTime.toString("HH:mm");
+            if (t.endTime.isValid() && t.endTime != t.startTime)
+                body += "-" + t.endTime.toString("HH:mm");
+            if (!t.projectName.isEmpty()) {
+                if (!body.isEmpty()) body += "  ·  ";
+                body += t.projectName;
+            }
+            if (body.isEmpty()) body = t.name;
+            tray_->showMessage(QStringLiteral("该开始: ") + t.name, body,
+                               QSystemTrayIcon::Information, 8000);
+        }
+
         notifiedIds_.insert(t.id);
         changed = true;
     }
@@ -1121,12 +1233,15 @@ void TodoWidget::setContentVisible(bool visible) {
     if (dateLabel_) dateLabel_->setVisible(visible);
     if (prevDayBtn_) prevDayBtn_->setVisible(visible);
     if (nextDayBtn_) nextDayBtn_->setVisible(visible);
-    if (overdueLabel_) {
-        // Overdue label only shows when there are overdue items AND we're
-        // not in pill mode — the visibility will be corrected by applyItems.
-        overdueLabel_->setVisible(false);
-    }
-    if (overdueList_) overdueList_->setVisible(false);
+
+    // Overdue section respects the latest cached count so that restoring
+    // from the mini pill brings it back correctly without waiting for the
+    // next refresh to re-materialise the widgets.
+    const bool showOverdue = visible && overdueCount_ > 0;
+    if (overdueLabel_) overdueLabel_->setVisible(showOverdue);
+    if (overdueList_) overdueList_->setVisible(showOverdue);
+    if (overdueSeparator_) overdueSeparator_->setVisible(showOverdue);
+
     if (list_) list_->setVisible(visible);
     if (separator_) separator_->setVisible(visible);
     if (localSectionLabel_) localSectionLabel_->setVisible(visible);
@@ -1212,6 +1327,11 @@ void TodoWidget::setMinimizedMode(bool on) {
             WindowBlurHelper::enableBlurBehind(this, cfg_.dark,
                                                /*roundCorners=*/true);
             lockedPhysicalSize_ = size() * devicePixelRatioF();
+            // Re-apply section visibility now that chrome is back — the
+            // cached items already reflect the latest state so no network
+            // round-trip is needed.
+            applyItems(lastRemoteItems_,
+                       LocalTodoStore::loadForDate(viewDate_));
         }
         if (persistTimer_) persistTimer_->start();
         update();
@@ -1233,6 +1353,7 @@ void TodoWidget::refresh() {
         // user add / check off local items in the bottom section.
         overdueLabel_->setVisible(false);
         overdueList_->setVisible(false);
+        if (overdueSeparator_) overdueSeparator_->setVisible(false);
         list_->clear();
         count_ = localItems.size();
         topPriority_ = 9;

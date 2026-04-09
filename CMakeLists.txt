@@ -52,6 +52,8 @@ set(MTODO_SOURCES
         src/FrostedMenu.h
         src/ReminderStore.h
         src/ReminderStore.cpp
+        src/ReminderToast.h
+        src/ReminderToast.cpp
 )
 
 add_executable(MTodo ${MTODO_SOURCES})
