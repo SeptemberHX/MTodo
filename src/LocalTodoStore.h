@@ -13,6 +13,10 @@ namespace LocalTodoStore {
 
 QString defaultPath();
 
+// Override the JSON file path at runtime (e.g. to a file inside a synced
+// folder). Empty string restores the default ~/.mtodo/local.json.
+void setOverridePath(const QString &path);
+
 // Returns all local todos (done and undone) for `date`, with unfinished
 // items sorted before finished ones.
 QList<TodoItem> loadForDate(const QDate &date);

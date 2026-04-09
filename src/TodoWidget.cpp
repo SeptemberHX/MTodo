@@ -383,6 +383,7 @@ void TodoWidget::openSettings() {
     if (dlg.exec() != QDialog::Accepted) return;
     const Config next = dlg.result();
     const bool autoStartChanged = next.autoStart != cfg_.autoStart;
+    const bool localPathChanged = next.localTodoPath != cfg_.localTodoPath;
     cfg_ = next;
     QString err;
     if (!cfg_.save(&err)) {
@@ -391,6 +392,9 @@ void TodoWidget::openSettings() {
     }
     if (autoStartChanged) {
         Config::applyAutoStart(cfg_.autoStart);
+    }
+    if (localPathChanged) {
+        LocalTodoStore::setOverridePath(cfg_.localTodoPath);
     }
     timer_->setInterval(std::max(15, cfg_.refreshSeconds) * 1000);
     rebuildBackend();

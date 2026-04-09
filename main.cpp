@@ -6,6 +6,7 @@
 
 #include "src/Config.h"
 #include "src/KodBoxBackend.h"
+#include "src/LocalTodoStore.h"
 #include "src/TodoWidget.h"
 #include "src/AppIcon.h"
 
@@ -91,6 +92,7 @@ int main(int argc, char *argv[]) {
 
     QString cfgErr;
     Config cfg = Config::loadOrCreateDefault(&cfgErr);
+    LocalTodoStore::setOverridePath(cfg.localTodoPath);
 
     auto *w = new TodoWidget(cfg, &createBackend);
 

@@ -16,6 +16,10 @@
 #include <QShowEvent>
 #include <QMouseEvent>
 #include <QToolButton>
+#include <QPushButton>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QDir>
 #include <QApplication>
 #include "WindowBlurHelper.h"
 
@@ -239,6 +243,41 @@ void SettingsDialog::buildUi() {
     cf->addRow(QString(), darkCheck_);
     autoStartCheck_ = new QCheckBox(QStringLiteral("开机自启动"));
     cf->addRow(QString(), autoStartCheck_);
+
+    // Local-todo file path: lets the user point it at a file inside a
+    // synced folder (OneDrive / Dropbox / Syncthing / etc.) to share the
+    // quick-todo list across machines without any network code here.
+    {
+        auto *pathRow = new QWidget();
+        auto *pathLayout = new QHBoxLayout(pathRow);
+        pathLayout->setContentsMargins(0, 0, 0, 0);
+        pathLayout->setSpacing(6);
+        localPathEdit_ = new QLineEdit();
+        localPathEdit_->setPlaceholderText(
+            QStringLiteral("默认 ~/.mtodo/local.json"));
+        auto *browseBtn = new QPushButton(QStringLiteral("浏览…"));
+        browseBtn->setAutoDefault(false);
+        connect(browseBtn, &QPushButton::clicked, this, [this]() {
+            const QString current = localPathEdit_->text().trimmed();
+            const QString startDir = current.isEmpty()
+                ? QDir::homePath()
+                : QFileInfo(current).absolutePath();
+            const QString picked = QFileDialog::getSaveFileName(
+                this, QStringLiteral("选择本地待办文件"),
+                startDir.isEmpty() ? QDir::homePath()
+                                   : (startDir + "/local.json"),
+                QStringLiteral("JSON (*.json);;All files (*)"),
+                nullptr,
+                QFileDialog::DontConfirmOverwrite);
+            if (!picked.isEmpty()) {
+                localPathEdit_->setText(QDir::toNativeSeparators(picked));
+            }
+        });
+        pathLayout->addWidget(localPathEdit_, 1);
+        pathLayout->addWidget(browseBtn, 0);
+        cf->addRow(QStringLiteral("本地待办文件:"), pathRow);
+    }
+
     root->addWidget(common);
 
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -262,6 +301,7 @@ void SettingsDialog::loadFromConfig() {
     refreshSpin_->setValue(cfg_.refreshSeconds);
     darkCheck_->setChecked(cfg_.dark);
     autoStartCheck_->setChecked(cfg_.autoStart);
+    localPathEdit_->setText(cfg_.localTodoPath);
 }
 
 void SettingsDialog::onBackendChanged(int index) {
@@ -278,6 +318,7 @@ void SettingsDialog::onAccept() {
     cfg_.refreshSeconds = refreshSpin_->value();
     cfg_.dark = darkCheck_->isChecked();
     cfg_.autoStart = autoStartCheck_->isChecked();
+    cfg_.localTodoPath = localPathEdit_->text().trimmed();
     accept();
 }
 

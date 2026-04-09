@@ -15,6 +15,12 @@ struct Config {
     // Auto-launch at Windows startup (registry Run entry).
     bool autoStart = false;
 
+    // Optional override for the local-todo JSON file path. Empty = default
+    // ~/.mtodo/local.json. Point this at a file inside a synced folder
+    // (OneDrive / Dropbox / Syncthing / etc.) to share quick todos across
+    // machines without any network code in this app.
+    QString localTodoPath;
+
     // Remembered window form + placement — applied at next launch.
     QRect windowGeometry;      // expanded geometry
     bool  wasMinimized = false; // was collapsed to mini pill

@@ -47,6 +47,7 @@ private:
     QSpinBox *refreshSpin_ = nullptr;
     QCheckBox *darkCheck_ = nullptr;
     QCheckBox *autoStartCheck_ = nullptr;
+    QLineEdit *localPathEdit_ = nullptr;
 
     // Drag support on the title bar.
     QWidget *titleBar_ = nullptr;

@@ -12,7 +12,14 @@
 
 namespace LocalTodoStore {
 
+static QString g_overridePath;
+
+void setOverridePath(const QString &path) {
+    g_overridePath = path.trimmed();
+}
+
 QString defaultPath() {
+    if (!g_overridePath.isEmpty()) return g_overridePath;
     return QDir::homePath() + "/.mtodo/local.json";
 }
 
