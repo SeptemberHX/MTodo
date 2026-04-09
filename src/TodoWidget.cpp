@@ -131,6 +131,99 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     header->addWidget(menuButton_, 0, Qt::AlignVCenter);
     root->addLayout(header);
 
+    // --- Date switcher row: ◀  今天 MM/dd  ▶ -------------------------------
+    viewDate_ = QDate::currentDate();
+    {
+        auto *dateRow = new QHBoxLayout();
+        dateRow->setContentsMargins(2, 0, 2, 2);
+        dateRow->setSpacing(4);
+
+        const QString chevronStyle =
+            "QToolButton {"
+            "  color: rgba(200, 212, 228, 180);"
+            "  background: transparent;"
+            "  border: none;"
+            "  padding: 0;"
+            "  font-size: 12px;"
+            "}"
+            "QToolButton:hover { color: #E6EDF5; }";
+
+        prevDayBtn_ = new QToolButton();
+        prevDayBtn_->setText(QStringLiteral("◀"));
+        prevDayBtn_->setCursor(Qt::PointingHandCursor);
+        prevDayBtn_->setFocusPolicy(Qt::NoFocus);
+        prevDayBtn_->setFixedSize(22, 18);
+        prevDayBtn_->setStyleSheet(chevronStyle);
+        prevDayBtn_->setToolTip(QStringLiteral("前一天"));
+        connect(prevDayBtn_, &QToolButton::clicked, this, [this]() {
+            viewDate_ = viewDate_.addDays(-1);
+            updateDateLabel();
+            refresh();
+        });
+
+        dateLabel_ = new QLabel();
+        dateLabel_->setAlignment(Qt::AlignCenter);
+        dateLabel_->setCursor(Qt::PointingHandCursor);
+        dateLabel_->setToolTip(QStringLiteral("点击回到今天"));
+        dateLabel_->setStyleSheet(
+            "color: rgba(230, 237, 245, 220); background: transparent;"
+            " font-size: 11px; padding: 0 6px;");
+        dateLabel_->installEventFilter(this);
+        // Click the label to jump back to today.
+        dateLabel_->setAttribute(Qt::WA_Hover);
+
+        nextDayBtn_ = new QToolButton();
+        nextDayBtn_->setText(QStringLiteral("▶"));
+        nextDayBtn_->setCursor(Qt::PointingHandCursor);
+        nextDayBtn_->setFocusPolicy(Qt::NoFocus);
+        nextDayBtn_->setFixedSize(22, 18);
+        nextDayBtn_->setStyleSheet(chevronStyle);
+        nextDayBtn_->setToolTip(QStringLiteral("后一天"));
+        connect(nextDayBtn_, &QToolButton::clicked, this, [this]() {
+            viewDate_ = viewDate_.addDays(1);
+            updateDateLabel();
+            refresh();
+        });
+
+        dateRow->addStretch();
+        dateRow->addWidget(prevDayBtn_);
+        dateRow->addWidget(dateLabel_);
+        dateRow->addWidget(nextDayBtn_);
+        dateRow->addStretch();
+        root->addLayout(dateRow);
+        updateDateLabel();
+    }
+
+    // --- Overdue section (hidden when empty) -------------------------------
+    overdueLabel_ = new QLabel(QStringLiteral("逾期"));
+    {
+        QFont sf = overdueLabel_->font();
+        sf.setPointSizeF(sf.pointSizeF() - 1.0);
+        sf.setBold(true);
+        overdueLabel_->setFont(sf);
+        overdueLabel_->setStyleSheet(
+            "color: rgba(255, 118, 100, 230); "
+            "background: transparent; "
+            "padding: 2px 4px 0 4px;");
+    }
+    overdueLabel_->setVisible(false);
+    root->addWidget(overdueLabel_);
+
+    overdueList_ = new QListWidget();
+    overdueList_->setSelectionMode(QAbstractItemView::NoSelection);
+    overdueList_->setFocusPolicy(Qt::NoFocus);
+    overdueList_->setFrameShape(QFrame::NoFrame);
+    overdueList_->setAttribute(Qt::WA_TranslucentBackground);
+    overdueList_->viewport()->setAutoFillBackground(false);
+    overdueList_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    overdueList_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    overdueList_->setTextElideMode(Qt::ElideRight);
+    overdueList_->setUniformItemSizes(false);
+    overdueList_->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    overdueList_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    overdueList_->setVisible(false);
+    root->addWidget(overdueList_, 0);
+
     list_ = new QListWidget();
     list_->setSelectionMode(QAbstractItemView::NoSelection);
     list_->setFocusPolicy(Qt::NoFocus);
@@ -457,6 +550,35 @@ void TodoWidget::moveEvent(QMoveEvent *e) {
     }
 }
 
+bool TodoWidget::eventFilter(QObject *watched, QEvent *e) {
+    // Clicking the date label jumps back to today.
+    if (watched == dateLabel_ && e->type() == QEvent::MouseButtonRelease) {
+        if (viewDate_ != QDate::currentDate()) {
+            viewDate_ = QDate::currentDate();
+            updateDateLabel();
+            refresh();
+        }
+        return true;
+    }
+    return QWidget::eventFilter(watched, e);
+}
+
+void TodoWidget::updateDateLabel() {
+    if (!dateLabel_) return;
+    const QDate today = QDate::currentDate();
+    const qint64 diff = today.daysTo(viewDate_);
+    QString prefix;
+    if (diff == 0)       prefix = QStringLiteral("今天 ");
+    else if (diff == -1) prefix = QStringLiteral("昨天 ");
+    else if (diff == 1)  prefix = QStringLiteral("明天 ");
+    dateLabel_->setText(prefix + viewDate_.toString("MM/dd"));
+    // Subtle accent when looking at a non-today day.
+    dateLabel_->setStyleSheet(QString(
+        "color: %1; background: transparent; font-size: 11px; padding: 0 6px;")
+        .arg(diff == 0 ? "rgba(230, 237, 245, 220)"
+                       : "rgba(143, 183, 226, 230)"));
+}
+
 void TodoWidget::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
     if (quitting_ || QCoreApplication::closingDown()) return;
@@ -766,35 +888,59 @@ void TodoWidget::applyItems(const QList<TodoItem> &remoteItems,
     lastRemoteItems_ = remoteItems;
     topPriority_ = 9;
 
+    // Split backend items into overdue (end < view date) and in-range.
+    QList<TodoItem> overdue;
+    QList<TodoItem> inRange;
+    for (const auto &t : remoteItems) {
+        const QDate endD = t.endTime.isValid() ? t.endTime.date() :
+                           (t.startTime.isValid() ? t.startTime.date() : QDate());
+        if (endD.isValid() && endD < viewDate_) overdue.append(t);
+        else inRange.append(t);
+    }
+
     // Badge count: only UNFINISHED items contribute. Backend items are
     // already filtered to undone; local items may include done ones.
     int unfinishedLocal = 0;
     for (const auto &t : localItems) if (!t.done) ++unfinishedLocal;
-    count_ = remoteItems.size() + unfinishedLocal;
+    count_ = inRange.size() + overdue.size() + unfinishedLocal;
 
-    // Top list: backend items.
-    populateList(list_, remoteItems);
-    if (remoteItems.isEmpty()) {
-        auto *li = new QListWidgetItem(QStringLiteral("今天没有待办 ✓"));
+    // --- Overdue section --------------------------------------------------
+    populateList(overdueList_, overdue);
+    const int overdueRows = overdue.size();
+    overdueLabel_->setText(
+        overdueRows > 0 ? QStringLiteral("逾期 %1").arg(overdueRows)
+                        : QStringLiteral("逾期"));
+    overdueLabel_->setVisible(overdueRows > 0);
+    // Cap the overdue list at ~3 rows of remote height (~38 px each), the
+    // excess scrolls so it can never push the main list off-screen.
+    const int kOverdueCapPx = 38 * 3 + 4;
+    const int overdueH = overdueRows == 0 ? 0
+                                           : qMin(kOverdueCapPx, overdueRows * 38 + 4);
+    overdueList_->setMinimumHeight(0);
+    overdueList_->setMaximumHeight(overdueH);
+    overdueList_->setVisible(overdueRows > 0);
+
+    // --- In-range (viewed day) section ------------------------------------
+    populateList(list_, inRange);
+    if (inRange.isEmpty()) {
+        const QDate today = QDate::currentDate();
+        QString empty;
+        if (viewDate_ == today)       empty = QStringLiteral("今天没有待办 ✓");
+        else if (viewDate_ < today)   empty = QStringLiteral("这一天没有待办");
+        else                          empty = QStringLiteral("这一天暂无安排");
+        auto *li = new QListWidgetItem(empty);
         li->setForeground(QColor(180, 200, 180));
         li->setTextAlignment(Qt::AlignCenter);
         li->setSizeHint(QSize(0, 46));
         list_->addItem(li);
     }
 
-    // Bottom list: local-only items, sorted undone→done by the store.
+    // --- Local section ----------------------------------------------------
     populateList(localList_, localItems);
-
-    // Cap the local list so it never hogs space from the remote list — the
-    // excess scrolls. 5 rows @ 28px + a small margin.
     const int kLocalCapPx = 28 * 5 + 4;
     const int localRows = localItems.size();
     const int preferredH = localRows == 0 ? 0
                                            : qMin(kLocalCapPx, localRows * 28 + 4);
-    // Crucial: keep min at 0 so the layout can shrink the list when the
-    // window is too small; the list's own vertical scrollbar then appears.
-    // setFixedHeight would lock min=max and cause the local list to overlap
-    // the quick-add row and status label.
     localList_->setMinimumHeight(0);
     localList_->setMaximumHeight(preferredH);
     localList_->setVisible(localRows > 0);
@@ -972,6 +1118,15 @@ void TodoWidget::setContentVisible(bool visible) {
     if (minimizeButton_) minimizeButton_->setVisible(visible);
     if (menuButton_) menuButton_->setVisible(visible);
     if (badge_) badge_->setVisible(visible);
+    if (dateLabel_) dateLabel_->setVisible(visible);
+    if (prevDayBtn_) prevDayBtn_->setVisible(visible);
+    if (nextDayBtn_) nextDayBtn_->setVisible(visible);
+    if (overdueLabel_) {
+        // Overdue label only shows when there are overdue items AND we're
+        // not in pill mode — the visibility will be corrected by applyItems.
+        overdueLabel_->setVisible(false);
+    }
+    if (overdueList_) overdueList_->setVisible(false);
     if (list_) list_->setVisible(visible);
     if (separator_) separator_->setVisible(visible);
     if (localSectionLabel_) localSectionLabel_->setVisible(visible);
@@ -1067,12 +1222,17 @@ void TodoWidget::setMinimizedMode(bool on) {
 }
 
 void TodoWidget::refresh() {
+    // Rolled over past midnight? Snap the viewed date back to today.
     const QDate today = QDate::currentDate();
-    const QList<TodoItem> localItems = LocalTodoStore::loadForDate(today);
+    if (!viewDate_.isValid()) viewDate_ = today;
+    const QDate date = viewDate_;
+    const QList<TodoItem> localItems = LocalTodoStore::loadForDate(date);
 
     if (!cfg_.isConfigured() || !backend_) {
         // Backend unconfigured — show a hint in the top list and still let the
         // user add / check off local items in the bottom section.
+        overdueLabel_->setVisible(false);
+        overdueList_->setVisible(false);
         list_->clear();
         count_ = localItems.size();
         topPriority_ = 9;
@@ -1098,7 +1258,7 @@ void TodoWidget::refresh() {
     }
 
     statusLabel_->setText(QStringLiteral("正在刷新…"));
-    backend_->fetchTodosForDate(today,
+    backend_->fetchTodosForDate(date,
         [this, localItems](const QList<TodoItem> &items, const QString &err) {
             if (!err.isEmpty()) {
                 applyItems({}, localItems);

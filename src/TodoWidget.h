@@ -2,6 +2,7 @@
 #define MTODO_TODOWIDGET_H
 
 #include <QWidget>
+#include <QDate>
 #include <QList>
 #include <QSet>
 #include <QString>
@@ -40,6 +41,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent *e) override;
     void resizeEvent(QResizeEvent *e) override;
     void moveEvent(QMoveEvent *e) override;
+    bool eventFilter(QObject *watched, QEvent *e) override;
     bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
 
 private slots:
@@ -61,8 +63,13 @@ private:
     void snapToEdges();
     void updateExpandedMask();
     void saveWindowState();
+    void updateDateLabel();
+    QListWidget *makeListWidget();
     QRect dockedMiniRect(int miniW, int miniH) const;
     QColor badgeColor() const;
+
+    // Currently viewed day (defaults to today; prev/next day buttons move it).
+    QDate viewDate_;
 
     Config cfg_;
     BackendFactory factory_;
@@ -73,7 +80,12 @@ private:
     QToolButton *minimizeButton_;
     QToolButton *menuButton_;
     CountBadge *badge_;
-    QListWidget *list_;        // backend / synced items
+    QLabel *dateLabel_ = nullptr;       // "今天 04/09" / "明天 04/10" / ...
+    QToolButton *prevDayBtn_ = nullptr;
+    QToolButton *nextDayBtn_ = nullptr;
+    QLabel *overdueLabel_ = nullptr;    // "逾期 N"
+    QListWidget *overdueList_ = nullptr;
+    QListWidget *list_;        // backend / synced items in range
     QListWidget *localList_;   // local-only items
     QLabel *localSectionLabel_;
     QFrame *separator_;
