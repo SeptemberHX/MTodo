@@ -42,6 +42,9 @@
 #include <QKeySequence>
 #include <QSystemTrayIcon>
 #include <QFileSystemWatcher>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QIcon>
 #include <QPixmap>
 #include <QPropertyAnimation>
@@ -52,6 +55,7 @@
 #ifdef Q_OS_WIN
 #  include <windows.h>
 #  include <windowsx.h>
+#  include <dwmapi.h>
 #endif
 
 TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
@@ -79,7 +83,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     root->setSpacing(4);
 
     auto *header = new QHBoxLayout();
-    header->setContentsMargins(4, 0, 0, 2);
+    header->setContentsMargins(4, 0, 0, 0);
     header->setSpacing(6);
 
     titleLabel_ = new QLabel(QStringLiteral("今日待办"));
@@ -368,15 +372,41 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     deepseek_ = new DeepSeekClient(this);
     deepseek_->setApiKey(cfg_.deepseekApiKey);
 
-    // Watch the local-todo JSON file so that changes from external sync
-    // tools (OneDrive, Syncthing, …) or manual edits trigger a refresh.
+    // Watch the local-todo JSON file AND its parent directory so that
+    // changes from external sync tools (OneDrive, Syncthing, …) or
+    // manual edits trigger a refresh. Watching the directory also covers
+    // the case where the file doesn't exist yet at startup (new path in
+    // settings, first sync hasn't arrived, etc.).
     localFileWatcher_ = new QFileSystemWatcher(this);
-    localFileWatcher_->addPath(LocalTodoStore::defaultPath());
     localFileDebounce_ = new QTimer(this);
     localFileDebounce_->setSingleShot(true);
     localFileDebounce_->setInterval(300);
     connect(localFileDebounce_, &QTimer::timeout,
             this, &TodoWidget::refresh);
+
+    {
+        const QString localPath = LocalTodoStore::defaultPath();
+        const QFileInfo fi(localPath);
+        const QString dir = fi.absolutePath();
+        QDir().mkpath(dir);
+        localFileWatcher_->addPath(dir);
+        if (fi.exists()) {
+            localFileWatcher_->addPath(localPath);
+        }
+    }
+
+    connect(localFileWatcher_, &QFileSystemWatcher::directoryChanged,
+            this, [this](const QString &) {
+        // Directory changed — the file may have been created by a sync
+        // tool. Try to add a file-level watch if it now exists.
+        const QString path = LocalTodoStore::defaultPath();
+        if (QFile::exists(path) &&
+            !localFileWatcher_->files().contains(path)) {
+            localFileWatcher_->addPath(path);
+        }
+        localFileDebounce_->start();
+    });
+
     connect(localFileWatcher_, &QFileSystemWatcher::fileChanged,
             this, [this](const QString &path) {
         // Atomic writes (write-to-temp then rename) remove the old inode
@@ -384,12 +414,10 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         // has settled on disk.
         if (!localFileWatcher_->files().contains(path)) {
             QTimer::singleShot(200, this, [this, path]() {
-                if (localFileWatcher_)
+                if (localFileWatcher_ && QFile::exists(path))
                     localFileWatcher_->addPath(path);
             });
         }
-        // Debounce: sync tools may touch the file multiple times in quick
-        // succession (write temp, rename, set attrs).
         localFileDebounce_->start();
     });
 
@@ -466,8 +494,47 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
             activateWindow();
         };
 
+        // Don't apply applyFrostedMenu to the tray menu — frameless
+        // translucent popups don't track mouse hover reliably as system
+        // tray context menus on some Windows builds. Instead, use a dark
+        // QSS (opaque background) + DWM corner rounding for a nice shape
+        // without touching window flags. Native popup hover stays intact.
         auto *trayMenu = new QMenu(this);
-        applyFrostedMenu(trayMenu);
+        trayMenu->setFont(QApplication::font());
+        trayMenu->setStyleSheet(QStringLiteral(
+            "QMenu {"
+            "  background-color: rgb(28, 34, 46);"
+            "  border: 1px solid rgba(255, 255, 255, 35);"
+            "  padding: 6px 0;"
+            "  color: #D6DEE8;"
+            "  font-size: 13px;"
+            "}"
+            "QMenu::item {"
+            "  padding: 6px 28px 6px 16px;"
+            "  border-radius: 6px;"
+            "  margin: 1px 6px;"
+            "  color: #D6DEE8;"
+            "}"
+            "QMenu::item:selected {"
+            "  background-color: rgba(255, 255, 255, 30);"
+            "  color: #FFFFFF;"
+            "}"
+            "QMenu::separator {"
+            "  height: 1px;"
+            "  background: rgba(255, 255, 255, 20);"
+            "  margin: 4px 12px;"
+            "}"));
+#ifdef Q_OS_WIN
+        // Round the menu's corners via DWM and hide the default border.
+        QObject::connect(trayMenu, &QMenu::aboutToShow, trayMenu,
+                         [trayMenu]() {
+            HWND hwnd = reinterpret_cast<HWND>(trayMenu->winId());
+            DWORD pref = 2; // DWMWCP_ROUND
+            DwmSetWindowAttribute(hwnd, 33, &pref, sizeof(pref));
+            constexpr COLORREF none = 0xFFFFFFFE;
+            DwmSetWindowAttribute(hwnd, 34, &none, sizeof(none));
+        });
+#endif
         trayMenu->addAction(QStringLiteral("显示"), this, bringToFront);
         trayMenu->addAction(QStringLiteral("立即刷新"), this, &TodoWidget::refresh);
         trayMenu->addAction(QStringLiteral("设置…"), this, &TodoWidget::openSettings);
@@ -602,11 +669,17 @@ void TodoWidget::openSettings() {
     }
     if (localPathChanged) {
         LocalTodoStore::setOverridePath(cfg_.localTodoPath);
-        // Move the file watcher to the new path.
+        // Move the file watcher to the new path + its parent directory.
         if (localFileWatcher_) {
-            const QStringList old = localFileWatcher_->files();
+            QStringList old = localFileWatcher_->files() +
+                              localFileWatcher_->directories();
             if (!old.isEmpty()) localFileWatcher_->removePaths(old);
-            localFileWatcher_->addPath(LocalTodoStore::defaultPath());
+            const QString newPath = LocalTodoStore::defaultPath();
+            const QFileInfo fi(newPath);
+            const QString dir = fi.absolutePath();
+            QDir().mkpath(dir);
+            localFileWatcher_->addPath(dir);
+            if (fi.exists()) localFileWatcher_->addPath(newPath);
         }
     }
     if (deepseek_) deepseek_->setApiKey(cfg_.deepseekApiKey);
@@ -1019,6 +1092,10 @@ void TodoWidget::populateList(QListWidget *list, const QList<TodoItem> &items) {
 void TodoWidget::applyItems(const QList<TodoItem> &remoteItems,
                             const QList<TodoItem> &localItems) {
     lastRemoteItems_ = remoteItems;
+    // When the view is on today, the display data IS the reminder data.
+    if (viewDate_ == QDate::currentDate()) {
+        todayRemoteItems_ = remoteItems;
+    }
     topPriority_ = 9;
 
     // Split backend items into overdue and in-range. "Overdue" is defined
@@ -1127,10 +1204,10 @@ void TodoWidget::checkDueReminders() {
     const QDateTime now = QDateTime::currentDateTime();
     bool changed = false;
 
-    // Union: remote items we already cached + local items parsed for today
-    // that carry a specific clock time. Local items fall through the same
-    // toast + snooze + notifiedIds machinery.
-    QList<TodoItem> candidates = lastRemoteItems_;
+    // Use todayRemoteItems_ (always today, regardless of viewDate_) so
+    // reminders keep firing even when the user is viewing yesterday or
+    // tomorrow. Local items with a specific clock time are unioned in.
+    QList<TodoItem> candidates = todayRemoteItems_;
     for (const auto &t : LocalTodoStore::loadForDate(today)) {
         if (t.hasSpecificTime) candidates.append(t);
     }
@@ -1388,6 +1465,10 @@ QRect TodoWidget::dockedMiniRect(int miniW, int miniH) const {
 
 void TodoWidget::checkAutoHide() {
     if (dockedEdge_ == DockNone) return;
+    // Don't auto-hide while a popup menu (≡ or right-click) is open —
+    // the cursor is over the QMenu which is a separate top-level window,
+    // so geometry().contains(cursor) returns false and would collapse us.
+    if (QApplication::activePopupWidget()) return;
     const QPoint cursor = QCursor::pos();
     const bool inside = geometry().contains(cursor);
 
@@ -1585,4 +1666,15 @@ void TodoWidget::refresh() {
             statusLabel_->setText(QStringLiteral("更新于 ") +
                                   QDateTime::currentDateTime().toString("HH:mm:ss"));
         });
+
+    // When the user is viewing a non-today date, also background-fetch
+    // today's items so checkDueReminders can still fire on time. Without
+    // this the reminder source (todayRemoteItems_) goes stale as soon as
+    // the user pages to yesterday or tomorrow.
+    if (date != today && cfg_.isConfigured() && backend_) {
+        backend_->fetchTodosForDate(today,
+            [this](const QList<TodoItem> &items, const QString &) {
+                todayRemoteItems_ = items;
+            });
+    }
 }

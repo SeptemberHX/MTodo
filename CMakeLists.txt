@@ -63,10 +63,13 @@ set(MTODO_SOURCES
 add_executable(MTodo ${MTODO_SOURCES})
 target_compile_definitions(MTodo PRIVATE MTODO_VERSION="${VERSION}")
 
-# Hide the console window in Release builds — keep it in Debug for
-# qInfo / qWarning output.
-if (WIN32 AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set_target_properties(MTodo PROPERTIES WIN32_EXECUTABLE TRUE)
+# Hide the console window in non-Debug builds — keep it in Debug for
+# qInfo / qWarning output. Uses a generator expression so it works
+# correctly with both single-config (Makefile/Ninja) and multi-config
+# (Visual Studio / Ninja Multi-Config) generators.
+if (WIN32)
+    set_target_properties(MTodo PROPERTIES
+        WIN32_EXECUTABLE "$<IF:$<CONFIG:Debug>,FALSE,TRUE>")
 endif ()
 target_include_directories(MTodo PRIVATE src)
 target_link_libraries(MTodo

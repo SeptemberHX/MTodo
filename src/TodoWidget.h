@@ -107,8 +107,11 @@ private:
     QTimer *localFileDebounce_ = nullptr;
     QSystemTrayIcon *tray_ = nullptr;
 
-    // Reminder state.
-    QList<TodoItem> lastRemoteItems_;
+    // Reminder state. todayRemoteItems_ is always populated with items
+    // for QDate::currentDate() regardless of viewDate_, so reminders
+    // fire even when the user is viewing yesterday or tomorrow.
+    QList<TodoItem> lastRemoteItems_;   // items for the VIEWED date
+    QList<TodoItem> todayRemoteItems_;  // items for TODAY (reminder source)
     QSet<QString> notifiedIds_;
     // "Snooze 10 min" puts the id here with a target time; the reminder
     // check refuses to fire again until that moment has passed.
