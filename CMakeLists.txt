@@ -45,6 +45,13 @@ set(MTODO_SOURCES
         src/LocalTodoStore.h
         src/LocalTodoStore.cpp
         src/AppIcon.h
+        src/TodoRowWidget.h
+        src/TodoRowWidget.cpp
+        src/IconFactory.h
+        src/IconFactory.cpp
+        src/FrostedMenu.h
+        src/ReminderStore.h
+        src/ReminderStore.cpp
 )
 
 add_executable(MTodo ${MTODO_SOURCES})

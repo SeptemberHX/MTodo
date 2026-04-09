@@ -68,6 +68,7 @@ private:
     ITodoBackend *backend_ = nullptr;
 
     QLabel *titleLabel_;
+    QToolButton *openKodboxButton_;
     QToolButton *minimizeButton_;
     QToolButton *menuButton_;
     CountBadge *badge_;

@@ -9,10 +9,58 @@
 #include <QUrl>
 #include <QSettings>
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QSysInfo>
+#include <QProcessEnvironment>
 
 QString Config::defaultPath() {
     QString home = QDir::homePath();
     return home + "/.mtodo/config.json";
+}
+
+// Derive a simple per-machine key from hostname + username. Not real
+// encryption — just a stable obfuscation so the on-disk password isn't
+// casually readable by anything that dumps config.json. A determined
+// attacker with code access on this machine can still recover the value,
+// but that's out of scope for a local productivity tool.
+static QByteArray machineKey() {
+    const QString user =
+        QProcessEnvironment::systemEnvironment().value(QStringLiteral("USERNAME"),
+            QProcessEnvironment::systemEnvironment().value(QStringLiteral("USER")));
+    const QString seed = QSysInfo::machineHostName() + QLatin1Char('|') +
+                         user + QLatin1String("|mtodo-pw-obfuscation-v1");
+    return QCryptographicHash::hash(seed.toUtf8(), QCryptographicHash::Sha256);
+}
+
+static const char kObfPrefix[] = "obf:";
+
+static QString obfuscate(const QString &plain) {
+    if (plain.isEmpty()) return QString();
+    const QByteArray key = machineKey();
+    const QByteArray data = plain.toUtf8();
+    QByteArray out(data.size(), 0);
+    for (int i = 0; i < data.size(); ++i) {
+        out[i] = char(quint8(data[i]) ^ quint8(key[i % key.size()]));
+    }
+    return QString::fromLatin1(kObfPrefix) +
+           QString::fromLatin1(out.toBase64());
+}
+
+static QString deobfuscate(const QString &stored) {
+    if (stored.isEmpty()) return QString();
+    if (!stored.startsWith(QLatin1String(kObfPrefix))) {
+        // Legacy plaintext value — accept as-is so existing configs work.
+        return stored;
+    }
+    const QByteArray data =
+        QByteArray::fromBase64(stored.mid(int(sizeof(kObfPrefix) - 1)).toLatin1());
+    const QByteArray key = machineKey();
+    if (data.isEmpty() || key.isEmpty()) return QString();
+    QByteArray out(data.size(), 0);
+    for (int i = 0; i < data.size(); ++i) {
+        out[i] = char(quint8(data[i]) ^ quint8(key[i % key.size()]));
+    }
+    return QString::fromUtf8(out);
 }
 
 Config Config::loadOrCreateDefault(QString *errorOut) {
@@ -50,7 +98,7 @@ Config Config::loadOrCreateDefault(QString *errorOut) {
     cfg.backend = o.value("backend").toString("kodbox");
     cfg.baseUrl = o.value("baseUrl").toString();
     cfg.username = o.value("username").toString();
-    cfg.password = o.value("password").toString();
+    cfg.password = deobfuscate(o.value("password").toString());
     cfg.refreshSeconds = o.value("refreshSeconds").toInt(300);
     cfg.dark = o.value("dark").toBool(true);
     cfg.autoStart = o.value("autoStart").toBool(false);
@@ -79,7 +127,7 @@ bool Config::save(QString *errorOut) const {
         {"backend", backend},
         {"baseUrl", baseUrl},
         {"username", username},
-        {"password", password},
+        {"password", obfuscate(password)},
         {"refreshSeconds", refreshSeconds},
         {"dark", dark},
         {"autoStart", autoStart},

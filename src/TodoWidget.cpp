@@ -6,6 +6,10 @@
 #include "AboutDialog.h"
 #include "LocalTodoStore.h"
 #include "AppIcon.h"
+#include "TodoRowWidget.h"
+#include "IconFactory.h"
+#include "FrostedMenu.h"
+#include "ReminderStore.h"
 
 #include <QLabel>
 #include <QListWidget>
@@ -25,7 +29,6 @@
 #include <QApplication>
 #include <QMessageBox>
 #include <QCheckBox>
-#include <QFontMetrics>
 #include <QWindow>
 #include <QScreen>
 #include <QLineEdit>
@@ -33,400 +36,17 @@
 #include <QResizeEvent>
 #include <QPointer>
 #include <QSystemTrayIcon>
-#include <QDir>
-#include <QFile>
-#include <QFileInfo>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QJsonArray>
 #include <QIcon>
 #include <QPixmap>
 #include <QPropertyAnimation>
 #include <QEasingCurve>
+#include <QDesktopServices>
+#include <QUrl>
 
 #ifdef Q_OS_WIN
 #  include <windows.h>
 #  include <windowsx.h>
 #endif
-
-// --- ElideLabel -------------------------------------------------------------
-// A QLabel that paints its text elided (ending with …) when narrower than
-// the natural width, instead of clipping. minimumSizeHint returns zero width
-// so the surrounding layout is free to shrink it below the text width.
-class ElideLabel : public QLabel {
-public:
-    using QLabel::QLabel;
-
-    void setFullText(const QString &t) {
-        fullText_ = t;
-        updateElided();
-    }
-    const QString &fullText() const { return fullText_; }
-
-    QSize sizeHint() const override { return QSize(0, QLabel::sizeHint().height()); }
-    QSize minimumSizeHint() const override { return QSize(0, QLabel::minimumSizeHint().height()); }
-
-protected:
-    void resizeEvent(QResizeEvent *e) override {
-        QLabel::resizeEvent(e);
-        updateElided();
-    }
-
-private:
-    void updateElided() {
-        if (fullText_.isEmpty()) { setText(QString()); return; }
-        const QFontMetrics fm(font());
-        setText(fm.elidedText(fullText_, Qt::ElideRight, qMax(0, width() - 2)));
-    }
-    QString fullText_;
-};
-
-// --- CountBadge -------------------------------------------------------------
-// A small rounded pill that paints itself in a single antialiased QPainter
-// path (no QSS rounded-border seams). Lives in the header layout so it aligns
-// with the menu button automatically.
-class CountBadge : public QWidget {
-public:
-    explicit CountBadge(QWidget *parent = nullptr) : QWidget(parent) {
-        setFixedSize(24, 18);
-        setAttribute(Qt::WA_TranslucentBackground);
-    }
-    void setState(int count, const QColor &color) {
-        count_ = count;
-        color_ = color;
-        update();
-    }
-protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(Qt::NoPen);
-        p.setBrush(color_);
-        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-        p.drawRoundedRect(r, r.height() / 2.0, r.height() / 2.0);
-        QFont f = font();
-        f.setBold(true);
-        f.setPointSizeF(f.pointSizeF() - 1.0);
-        p.setFont(f);
-        p.setPen(QColor(255, 255, 255, 245));
-        p.drawText(rect(), Qt::AlignCenter, QString::number(count_));
-    }
-private:
-    int count_ = 0;
-    QColor color_ = QColor(120, 128, 140, 220);
-};
-
-namespace {
-
-// ---------------- reminder persistence ----------------
-// ~/.mtodo/notified.json keyed by ISO date so stale entries can be pruned.
-
-QString notifiedPath() {
-    return QDir::homePath() + "/.mtodo/notified.json";
-}
-
-QJsonObject loadNotifiedRoot() {
-    QFile f(notifiedPath());
-    if (!f.open(QIODevice::ReadOnly)) return {};
-    const auto doc = QJsonDocument::fromJson(f.readAll());
-    f.close();
-    return doc.isObject() ? doc.object() : QJsonObject{};
-}
-
-QSet<QString> loadNotifiedForDate(const QDate &date) {
-    const auto root = loadNotifiedRoot();
-    const auto arr = root.value(date.toString(Qt::ISODate)).toArray();
-    QSet<QString> out;
-    for (const auto &v : arr) out.insert(v.toString());
-    return out;
-}
-
-void saveNotifiedForDate(const QDate &date, const QSet<QString> &ids) {
-    QJsonObject root = loadNotifiedRoot();
-    QJsonArray arr;
-    for (const auto &id : ids) arr.append(id);
-    root[date.toString(Qt::ISODate)] = arr;
-
-    // Prune entries older than 3 days.
-    const QDate cutoff = date.addDays(-3);
-    QStringList stale;
-    for (auto it = root.begin(); it != root.end(); ++it) {
-        const QDate d = QDate::fromString(it.key(), Qt::ISODate);
-        if (d.isValid() && d < cutoff) stale << it.key();
-    }
-    for (const auto &k : stale) root.remove(k);
-
-    const QString path = notifiedPath();
-    QDir().mkpath(QFileInfo(path).absolutePath());
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
-    f.write(QJsonDocument(root).toJson());
-    f.close();
-}
-
-// Paint an "arrows pointing inward" shrink icon at multiple physical sizes
-// (1×, 2×, 3× the logical size). Qt's QIcon picks by physical pixel count
-// at paint time, so the icon stays crisp on any DPI without per-pixmap DPR.
-QIcon makeShrinkIcon(int logicalSize = 14,
-                     const QColor &color = QColor("#E6EDF5")) {
-    QIcon icon;
-    for (int ratio : {1, 2, 3}) {
-        const int sz = logicalSize * ratio;
-        QPixmap pm(sz, sz);
-        pm.fill(Qt::transparent);
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing);
-
-        QPen pen(color, sz / 14.0);
-        pen.setCapStyle(Qt::RoundCap);
-        pen.setJoinStyle(Qt::RoundJoin);
-        p.setPen(pen);
-
-        const qreal s   = sz;
-        const qreal m   = s * 0.5;
-        const qreal pad = s * 0.15;
-        const qreal gap = s * 0.05;
-        const qreal arm = s * 0.22;
-
-        const QPointF tipA(m - gap, m - gap);
-        p.drawLine(QPointF(pad, pad), tipA);
-        p.drawLine(tipA, QPointF(tipA.x() - arm, tipA.y()));
-        p.drawLine(tipA, QPointF(tipA.x(), tipA.y() - arm));
-
-        const QPointF tipB(m + gap, m + gap);
-        p.drawLine(QPointF(s - pad, s - pad), tipB);
-        p.drawLine(tipB, QPointF(tipB.x() + arm, tipB.y()));
-        p.drawLine(tipB, QPointF(tipB.x(), tipB.y() + arm));
-
-        p.end();
-        icon.addPixmap(pm);
-    }
-    return icon;
-}
-
-QIcon makeMenuIcon(int logicalSize = 14,
-                   const QColor &color = QColor("#E6EDF5")) {
-    QIcon icon;
-    for (int ratio : {1, 2, 3}) {
-        const int sz = logicalSize * ratio;
-        QPixmap pm(sz, sz);
-        pm.fill(Qt::transparent);
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing);
-
-        QPen pen(color, sz / 12.0);
-        pen.setCapStyle(Qt::RoundCap);
-        p.setPen(pen);
-
-        const qreal s = sz;
-        const qreal left  = s * 0.22;
-        const qreal right = s * 0.78;
-        p.drawLine(QPointF(left, s * 0.32), QPointF(right, s * 0.32));
-        p.drawLine(QPointF(left, s * 0.50), QPointF(right, s * 0.50));
-        p.drawLine(QPointF(left, s * 0.68), QPointF(right, s * 0.68));
-
-        p.end();
-        icon.addPixmap(pm);
-    }
-    return icon;
-}
-
-// Apply MPaste-style frosted blur + QSS to a QMenu.
-void applyFrostedMenu(QMenu *menu) {
-    if (!menu) return;
-    menu->setAttribute(Qt::WA_TranslucentBackground);
-    menu->setWindowFlags(menu->windowFlags() | Qt::FramelessWindowHint |
-                         Qt::NoDropShadowWindowHint);
-    // Propagate the application font (Microsoft YaHei) — menus are top-level
-    // popups, so they don't automatically inherit fonts from parents.
-    menu->setFont(QApplication::font());
-    menu->setStyleSheet(QStringLiteral(
-        "QMenu {"
-        "   background-color: transparent;"
-        "   border: 1px solid rgba(255, 255, 255, 30);"
-        "   border-radius: 8px;"
-        "   padding: 6px 0px;"
-        "   color: #D6DEE8;"
-        "   font-size: 13px;"
-        "}"
-        "QMenu::item {"
-        "   padding: 6px 28px 6px 16px;"
-        "   border-radius: 6px;"
-        "   margin: 1px 6px;"
-        "   color: #D6DEE8;"
-        "}"
-        "QMenu::item:selected {"
-        "   background-color: rgba(255, 255, 255, 22);"
-        "   color: #FFFFFF;"
-        "}"
-        "QMenu::separator {"
-        "   height: 1px;"
-        "   background: rgba(255, 255, 255, 20);"
-        "   margin: 4px 12px;"
-        "}"));
-    QObject::connect(menu, &QMenu::aboutToShow, menu, [menu]() {
-        WindowBlurHelper::enableBlurBehind(menu, true);
-    });
-}
-
-
-
-// Priority → title color. Normal (5) stays white; others get accent colors.
-QColor priorityColor(int priority) {
-    switch (priority) {
-        case 1:  return QColor(255, 106,  94);  // very-high — red
-        case 2:  return QColor(255, 170,  80);  // high — orange
-        case 8:  return QColor(168, 186, 206);  // low — cool gray
-        case 9:  return QColor(128, 145, 163);  // very-low — dim
-        default: return QColor(240, 244, 250);  // normal — near-white
-    }
-}
-
-QString formatTimePart(const TodoItem &t) {
-    if (t.startTime.isValid() && t.hasSpecificTime) {
-        QString s = t.startTime.toString("HH:mm");
-        if (t.endTime.isValid() && t.endTime != t.startTime)
-            s += "-" + t.endTime.toString("HH:mm");
-        return s;
-    }
-    return QStringLiteral("全天");
-}
-
-// Build a row widget: [checkbox] [title / meta] [× delete, optional]
-// The caller is responsible for connecting the QCheckBox::toggled signal to
-// whatever persistence logic is needed (use findChild with "TodoRowCheck" /
-// "TodoRowTitle" to get the inner widgets). makeTodoRow only wires the
-// internal strike-through visual.
-QWidget *makeTodoRow(const TodoItem &t,
-                     std::function<void()> onDelete = nullptr) {
-    auto *row = new QWidget;
-    row->setAttribute(Qt::WA_TranslucentBackground);
-    row->setObjectName("TodoRow");
-
-    auto *h = new QHBoxLayout(row);
-    h->setContentsMargins(4, t.local ? 2 : 4, 10, t.local ? 2 : 4);
-    h->setSpacing(7);
-
-    auto *cb = new QCheckBox();
-    cb->setObjectName(QStringLiteral("TodoRowCheck"));
-    cb->setFocusPolicy(Qt::NoFocus);
-    cb->setCursor(Qt::PointingHandCursor);
-    // Qt's QSS QCheckBox layout reserves the indicator rect PLUS the widget's
-    // internal padding/bevel. Keep ~2 px slack around the indicator so the
-    // full 4-edge border renders inside the visible rect.
-    cb->setFixedSize(16, 16);
-    cb->setContentsMargins(0, 0, 0, 0);
-
-    // Border color follows the priority-based title color. Full-alpha border
-    // paints cleanly even on a translucent backdrop (no corner seams).
-    {
-        const QColor tc = priorityColor(t.priority);
-        const QString col = QString("rgb(%1,%2,%3)").arg(tc.red()).arg(tc.green()).arg(tc.blue());
-        cb->setStyleSheet(QString(
-            "QCheckBox { background: transparent; spacing: 0; padding: 0; margin: 0; }"
-            "QCheckBox::indicator {"
-            "  width: 13px; height: 13px;"
-            "  border: 1px solid %1;"
-            "  border-radius: 3px;"
-            "  background-color: transparent;"
-            "}"
-            "QCheckBox::indicator:hover {"
-            "  border: 1px solid %1;"
-            "  background-color: rgba(%2,%3,%4,50);"
-            "}"
-            "QCheckBox::indicator:checked {"
-            "  border: 1px solid %1;"
-            "  background-color: %1;"
-            "}"
-        ).arg(col).arg(tc.red()).arg(tc.green()).arg(tc.blue()));
-    }
-
-    h->addWidget(cb, 0,
-                 (t.local ? Qt::AlignVCenter : Qt::AlignTop) | Qt::AlignHCenter);
-
-    auto *col = new QVBoxLayout;
-    col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(1);
-
-    auto *title = new ElideLabel();
-    title->setObjectName(QStringLiteral("TodoRowTitle"));
-    title->setAttribute(Qt::WA_TranslucentBackground);
-    title->setTextInteractionFlags(Qt::NoTextInteraction);
-    title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    title->setMinimumWidth(0);
-    {
-        QFont tf = title->font();
-        tf.setPointSizeF(tf.pointSizeF() + 0.5);
-        if (t.done) tf.setStrikeOut(true);
-        title->setFont(tf);
-    }
-    // Done items get muted gray regardless of original priority color.
-    QColor tc = t.done ? QColor(140, 152, 168) : priorityColor(t.priority);
-    const int titleAlpha = t.done ? 170 : 240;
-    title->setStyleSheet(QString("color: rgba(%1,%2,%3,%4); background: transparent;")
-                             .arg(tc.red()).arg(tc.green()).arg(tc.blue()).arg(titleAlpha));
-    title->setFullText(t.name);
-
-    col->addWidget(title);
-    if (!t.local) {
-        // Remote items get a second line with time / project; local items
-        // are compact single-line rows.
-        auto *meta = new ElideLabel();
-        meta->setAttribute(Qt::WA_TranslucentBackground);
-        QString metaText = formatTimePart(t);
-        if (!t.projectName.isEmpty()) metaText += "  ·  " + t.projectName;
-        meta->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        meta->setMinimumWidth(0);
-        meta->setStyleSheet(QString(
-            "color: rgba(200,212,228,%1); font-size: 11px; background: transparent;")
-            .arg(t.done ? 110 : 160));
-        meta->setFullText(metaText);
-        col->addWidget(meta);
-    }
-    h->addLayout(col, 1);
-
-    if (onDelete) {
-        auto *del = new QToolButton();
-        del->setText(QStringLiteral("×"));
-        del->setFocusPolicy(Qt::NoFocus);
-        del->setCursor(Qt::PointingHandCursor);
-        del->setToolTip(QStringLiteral("删除"));
-        del->setFixedSize(16, 16);
-        del->setStyleSheet(
-            "QToolButton {"
-            "  color: rgba(200,210,225,140);"
-            "  background: transparent;"
-            "  border: none;"
-            "  font-size: 15px;"
-            "  font-weight: bold;"
-            "  padding: 0;"
-            "  margin: 0;"
-            "}"
-            "QToolButton:hover { color: rgba(255,110,100,235); }");
-        QObject::connect(del, &QToolButton::clicked, row,
-                         [fn = std::move(onDelete)]() { fn(); });
-        h->addWidget(del, 0, Qt::AlignVCenter);
-    }
-
-    // Strike-through the title when toggled. Persistence & revert are wired
-    // by populateList.
-    QObject::connect(cb, &QCheckBox::toggled, title, [title](bool on) {
-        QFont f = title->font();
-        f.setStrikeOut(on);
-        title->setFont(f);
-    });
-
-    // Apply initial done state WITHOUT firing the handlers — we don't want
-    // the first render to re-save the store or trigger a refresh loop.
-    if (t.done) {
-        QSignalBlocker blocker(cb);
-        cb->setChecked(true);
-    }
-
-    return row;
-}
-
-} // namespace
 
 TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     : QWidget(parent), cfg_(std::move(cfg)), factory_(std::move(factory)) {
@@ -467,11 +87,29 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     badge_ = new CountBadge();
     header->addWidget(badge_, 0, Qt::AlignVCenter);
 
+    openKodboxButton_ = new QToolButton();
+    openKodboxButton_->setCursor(Qt::PointingHandCursor);
+    openKodboxButton_->setToolTip(QStringLiteral("打开 KodBox 日历"));
+    openKodboxButton_->setFixedSize(22, 22);
+    openKodboxButton_->setIcon(IconFactory::calendarIcon(14));
+    openKodboxButton_->setIconSize(QSize(14, 14));
+    openKodboxButton_->setStyleSheet(
+        "QToolButton { background-color: #2A3342; border: none; border-radius: 11px; }"
+        "QToolButton:hover { background-color: #323C4E; }");
+    connect(openKodboxButton_, &QToolButton::clicked, this, [this]() {
+        QString url = cfg_.baseUrl;
+        while (url.endsWith(QLatin1Char('/'))) url.chop(1);
+        if (url.isEmpty()) return;
+        url += QStringLiteral("/#project/calendar");
+        QDesktopServices::openUrl(QUrl(url));
+    });
+    header->addWidget(openKodboxButton_, 0, Qt::AlignVCenter);
+
     minimizeButton_ = new QToolButton();
     minimizeButton_->setCursor(Qt::PointingHandCursor);
     minimizeButton_->setToolTip(QStringLiteral("收起"));
     minimizeButton_->setFixedSize(22, 22);
-    minimizeButton_->setIcon(makeShrinkIcon(14));
+    minimizeButton_->setIcon(IconFactory::shrinkIcon(14));
     minimizeButton_->setIconSize(QSize(14, 14));
     minimizeButton_->setStyleSheet(
         "QToolButton { background-color: #2A3342; border: none; border-radius: 11px; }"
@@ -484,7 +122,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     menuButton_->setCursor(Qt::PointingHandCursor);
     menuButton_->setToolTip(QStringLiteral("菜单"));
     menuButton_->setFixedSize(22, 22);
-    menuButton_->setIcon(makeMenuIcon(14));
+    menuButton_->setIcon(IconFactory::menuIcon(14));
     menuButton_->setIconSize(QSize(14, 14));
     menuButton_->setStyleSheet(
         "QToolButton { background-color: #2A3342; border: none; border-radius: 11px; }"
@@ -653,7 +291,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         tray_->show();
     }
 
-    notifiedIds_ = loadNotifiedForDate(QDate::currentDate());
+    notifiedIds_ = ReminderStore::loadForDate(QDate::currentDate());
 
     // Minute-level timer to fire reminders even between refreshes.
     reminderTimer_ = new QTimer(this);
@@ -1014,6 +652,23 @@ void TodoWidget::populateList(QListWidget *list, const QList<TodoItem> &items) {
         }
 
         auto *row = makeTodoRow(t, std::move(onDelete));
+
+        // Remote rows: double-click opens the task's page in the default
+        // browser. Local rows intentionally have no double-click action.
+        if (!isLocal) {
+            const QString base = cfg_.baseUrl;
+            const QString projId = t.projectId;
+            const QString taskId = t.id;
+            row->onDoubleClick = [base, projId, taskId]() {
+                QString url = base;
+                while (url.endsWith(QLatin1Char('/'))) url.chop(1);
+                if (!projId.isEmpty() && !taskId.isEmpty()) {
+                    url += QStringLiteral("/#project/%1&id=%2").arg(projId, taskId);
+                }
+                QDesktopServices::openUrl(QUrl(url));
+            };
+        }
+
         auto *cb = row->findChild<QCheckBox *>(QStringLiteral("TodoRowCheck"));
         auto *title = row->findChild<QLabel *>(QStringLiteral("TodoRowTitle"));
 
@@ -1128,7 +783,7 @@ void TodoWidget::checkDueReminders() {
     // Midnight roll-over: start tomorrow fresh.
     static QDate lastNotifiedDate = today;
     if (today != lastNotifiedDate) {
-        notifiedIds_ = loadNotifiedForDate(today);
+        notifiedIds_ = ReminderStore::loadForDate(today);
         lastNotifiedDate = today;
     }
 
@@ -1172,7 +827,7 @@ void TodoWidget::checkDueReminders() {
         changed = true;
     }
 
-    if (changed) saveNotifiedForDate(today, notifiedIds_);
+    if (changed) ReminderStore::saveForDate(today, notifiedIds_);
 }
 
 void TodoWidget::onQuickAdd() {
@@ -1283,6 +938,7 @@ void TodoWidget::checkAutoHide() {
 
 void TodoWidget::setContentVisible(bool visible) {
     if (titleLabel_) titleLabel_->setVisible(visible);
+    if (openKodboxButton_) openKodboxButton_->setVisible(visible);
     if (minimizeButton_) minimizeButton_->setVisible(visible);
     if (menuButton_) menuButton_->setVisible(visible);
     if (badge_) badge_->setVisible(visible);
