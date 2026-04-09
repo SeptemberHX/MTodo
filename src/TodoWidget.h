@@ -22,6 +22,7 @@ class QSystemTrayIcon;
 class QPropertyAnimation;
 class ITodoBackend;
 class CountBadge;
+class DeepSeekClient;
 
 class TodoWidget : public QWidget {
     Q_OBJECT
@@ -51,6 +52,7 @@ private slots:
     void openMenu();
     void openSettings();
     void onQuickAdd();
+    void onAiParse();
     void toggleMinimized();
     void checkDueReminders();
     void checkAutoHide();
@@ -93,6 +95,8 @@ private:
     QLabel *localSectionLabel_;
     QFrame *separator_;
     QLineEdit *quickAdd_;
+    QToolButton *aiParseBtn_ = nullptr;
+    DeepSeekClient *deepseek_ = nullptr;
     QLabel *statusLabel_;
     QTimer *timer_;
     QTimer *reminderTimer_ = nullptr;

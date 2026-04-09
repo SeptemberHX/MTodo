@@ -4,6 +4,7 @@
 #include <QList>
 #include <QString>
 #include <QDate>
+#include <QTime>
 #include "TodoItem.h"
 
 // Local-only todos: live in ~/.mtodo/local.json, never synced to any backend.
@@ -21,8 +22,11 @@ void setOverridePath(const QString &path);
 // items sorted before finished ones.
 QList<TodoItem> loadForDate(const QDate &date);
 
-// Create a new local todo for `date`.
-void add(const QString &name, const QDate &date);
+// Create a new local todo for `date`. When `time` is valid the item
+// records a specific clock time (surfaces in the UI and triggers
+// reminders) — pass an invalid QTime for "no specific time".
+void add(const QString &name, const QDate &date,
+         const QTime &time = QTime());
 
 // Flip the done flag on a local todo (persisted).
 void setDone(const QString &id, bool done);

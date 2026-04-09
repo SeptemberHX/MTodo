@@ -103,6 +103,7 @@ Config Config::loadOrCreateDefault(QString *errorOut) {
     cfg.dark = o.value("dark").toBool(true);
     cfg.autoStart = o.value("autoStart").toBool(false);
     cfg.localTodoPath = o.value("localTodoPath").toString();
+    cfg.deepseekApiKey = deobfuscate(o.value("deepseekApiKey").toString());
     cfg.wasMinimized = o.value("wasMinimized").toBool(false);
     cfg.dockEdge = o.value("dockEdge").toInt(0);
     if (o.contains("windowGeometry")) {
@@ -133,6 +134,7 @@ bool Config::save(QString *errorOut) const {
         {"dark", dark},
         {"autoStart", autoStart},
         {"localTodoPath", localTodoPath},
+        {"deepseekApiKey", obfuscate(deepseekApiKey)},
         {"wasMinimized", wasMinimized},
         {"dockEdge", dockEdge}
     };

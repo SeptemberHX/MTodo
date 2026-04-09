@@ -54,6 +54,10 @@ set(MTODO_SOURCES
         src/ReminderStore.cpp
         src/ReminderToast.h
         src/ReminderToast.cpp
+        src/QuickAddParser.h
+        src/QuickAddParser.cpp
+        src/DeepSeekClient.h
+        src/DeepSeekClient.cpp
 )
 
 add_executable(MTodo ${MTODO_SOURCES})

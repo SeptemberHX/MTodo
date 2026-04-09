@@ -66,6 +66,12 @@ QList<TodoItem> loadForDate(const QDate &date) {
         t.priority = 5;
         t.local = true;
         t.done = done;
+
+        const QString startStr = o.value("startTime").toString();
+        if (!startStr.isEmpty()) {
+            t.startTime = QDateTime::fromString(startStr, Qt::ISODate);
+            t.hasSpecificTime = o.value("hasSpecificTime").toBool(true);
+        }
         out.append(t);
     }
     // Keep insertion order within each group, undone first then done.
@@ -76,7 +82,7 @@ QList<TodoItem> loadForDate(const QDate &date) {
     return out;
 }
 
-void add(const QString &name, const QDate &date) {
+void add(const QString &name, const QDate &date, const QTime &time) {
     auto arr = loadAll();
     QJsonObject o;
     o["id"] = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -84,6 +90,11 @@ void add(const QString &name, const QDate &date) {
     o["date"] = date.toString(Qt::ISODate);
     o["createdAt"] = QDateTime::currentDateTime().toString(Qt::ISODate);
     o["done"] = false;
+    if (time.isValid()) {
+        const QDateTime start(date, time);
+        o["startTime"] = start.toString(Qt::ISODate);
+        o["hasSpecificTime"] = true;
+    }
     arr.append(o);
     saveAll(arr);
 }

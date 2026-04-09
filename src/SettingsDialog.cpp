@@ -244,6 +244,12 @@ void SettingsDialog::buildUi() {
     autoStartCheck_ = new QCheckBox(QStringLiteral("开机自启动"));
     cf->addRow(QString(), autoStartCheck_);
 
+    // DeepSeek API key — enables the "AI" quick-add parse button.
+    deepseekKeyEdit_ = new QLineEdit();
+    deepseekKeyEdit_->setEchoMode(QLineEdit::Password);
+    deepseekKeyEdit_->setPlaceholderText(QStringLiteral("sk-... (留空禁用 AI)"));
+    cf->addRow(QStringLiteral("DeepSeek Key:"), deepseekKeyEdit_);
+
     // Local-todo file path: lets the user point it at a file inside a
     // synced folder (OneDrive / Dropbox / Syncthing / etc.) to share the
     // quick-todo list across machines without any network code here.
@@ -302,6 +308,7 @@ void SettingsDialog::loadFromConfig() {
     darkCheck_->setChecked(cfg_.dark);
     autoStartCheck_->setChecked(cfg_.autoStart);
     localPathEdit_->setText(cfg_.localTodoPath);
+    deepseekKeyEdit_->setText(cfg_.deepseekApiKey);
 }
 
 void SettingsDialog::onBackendChanged(int index) {
@@ -319,6 +326,7 @@ void SettingsDialog::onAccept() {
     cfg_.dark = darkCheck_->isChecked();
     cfg_.autoStart = autoStartCheck_->isChecked();
     cfg_.localTodoPath = localPathEdit_->text().trimmed();
+    cfg_.deepseekApiKey = deepseekKeyEdit_->text().trimmed();
     accept();
 }
 

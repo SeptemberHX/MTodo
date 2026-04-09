@@ -11,6 +11,8 @@
 #include "FrostedMenu.h"
 #include "ReminderStore.h"
 #include "ReminderToast.h"
+#include "QuickAddParser.h"
+#include "DeepSeekClient.h"
 
 #include <QLabel>
 #include <QListWidget>
@@ -36,6 +38,8 @@
 #include <QFrame>
 #include <QResizeEvent>
 #include <QPointer>
+#include <QShortcut>
+#include <QKeySequence>
 #include <QSystemTrayIcon>
 #include <QIcon>
 #include <QPixmap>
@@ -315,7 +319,53 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         quickAdd_->setPalette(pal);
     }
     connect(quickAdd_, &QLineEdit::returnPressed, this, &TodoWidget::onQuickAdd);
-    root->addWidget(quickAdd_);
+
+    // AI parse button (DeepSeek) — sits to the right of the quick-add
+    // input. Plain Enter keeps using the instant local parser; clicking
+    // this (or Ctrl+Enter) sends the text to DeepSeek.
+    aiParseBtn_ = new QToolButton();
+    aiParseBtn_->setText(QStringLiteral("AI"));
+    aiParseBtn_->setCursor(Qt::PointingHandCursor);
+    aiParseBtn_->setFocusPolicy(Qt::NoFocus);
+    aiParseBtn_->setFixedSize(28, 26);
+    aiParseBtn_->setToolTip(QStringLiteral("用 DeepSeek 解析（Ctrl+Enter）"));
+    aiParseBtn_->setStyleSheet(
+        "QToolButton {"
+        "  color: #E6EDF5;"
+        "  background-color: rgba(45, 127, 211, 180);"
+        "  border: 1px solid rgba(45, 127, 211, 220);"
+        "  border-radius: 6px;"
+        "  font-weight: 700;"
+        "  font-size: 10px;"
+        "}"
+        "QToolButton:hover { background-color: rgba(58, 140, 224, 220); }"
+        "QToolButton:disabled {"
+        "  color: rgba(200, 210, 225, 120);"
+        "  background-color: rgba(45, 60, 90, 100);"
+        "  border: 1px solid rgba(255, 255, 255, 25);"
+        "}");
+    aiParseBtn_->setEnabled(!cfg_.deepseekApiKey.isEmpty());
+    connect(aiParseBtn_, &QToolButton::clicked, this, [this]() {
+        onAiParse();
+    });
+
+    {
+        auto *quickRow = new QHBoxLayout();
+        quickRow->setContentsMargins(0, 0, 0, 0);
+        quickRow->setSpacing(6);
+        quickRow->addWidget(quickAdd_, 1);
+        quickRow->addWidget(aiParseBtn_, 0, Qt::AlignVCenter);
+        root->addLayout(quickRow);
+    }
+
+    // Ctrl+Enter shortcut: trigger AI parse when focused in the input.
+    auto *ctrlEnter = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return),
+                                    quickAdd_);
+    ctrlEnter->setContext(Qt::WidgetShortcut);
+    connect(ctrlEnter, &QShortcut::activated, this, &TodoWidget::onAiParse);
+
+    deepseek_ = new DeepSeekClient(this);
+    deepseek_->setApiKey(cfg_.deepseekApiKey);
 
     // Bottom row: status text on the left, ≡ menu button on the right.
     {
@@ -512,6 +562,8 @@ void TodoWidget::openSettings() {
     if (localPathChanged) {
         LocalTodoStore::setOverridePath(cfg_.localTodoPath);
     }
+    if (deepseek_) deepseek_->setApiKey(cfg_.deepseekApiKey);
+    if (aiParseBtn_) aiParseBtn_->setEnabled(!cfg_.deepseekApiKey.isEmpty());
     timer_->setInterval(std::max(15, cfg_.refreshSeconds) * 1000);
     rebuildBackend();
     refresh();
@@ -908,8 +960,10 @@ void TodoWidget::populateList(QListWidget *list, const QList<TodoItem> &items) {
         }
 
         auto *li = new QListWidgetItem();
-        // Tighter rows — single-line local, two-line remote.
-        li->setSizeHint(QSize(0, t.local ? 26 : 38));
+        // Local items without a specific time stay compact; everything
+        // else (remote rows and timed local rows) uses the two-line row.
+        const bool twoLine = !t.local || t.hasSpecificTime;
+        li->setSizeHint(QSize(0, twoLine ? 38 : 26));
         list->addItem(li);
         list->setItemWidget(li, row);
     }
@@ -993,10 +1047,15 @@ void TodoWidget::applyItems(const QList<TodoItem> &remoteItems,
 
     // --- Local section ----------------------------------------------------
     populateList(localList_, localItems);
+    // Height depends on the per-row sizeHint chosen in populateList:
+    // 26 px for compact local rows, 38 px for timed (two-line) ones.
+    int localContentH = 4;
+    for (const auto &t : localItems) {
+        localContentH += (t.hasSpecificTime ? 38 : 26);
+    }
     const int kLocalCapPx = 28 * 5 + 4;
     const int localRows = localItems.size();
-    const int preferredH = localRows == 0 ? 0
-                                           : qMin(kLocalCapPx, localRows * 28 + 4);
+    const int preferredH = localRows == 0 ? 0 : qMin(kLocalCapPx, localContentH);
     localList_->setMinimumHeight(0);
     localList_->setMaximumHeight(preferredH);
     if (chromeVisible) {
@@ -1021,7 +1080,15 @@ void TodoWidget::checkDueReminders() {
     const QDateTime now = QDateTime::currentDateTime();
     bool changed = false;
 
-    for (const auto &t : lastRemoteItems_) {
+    // Union: remote items we already cached + local items parsed for today
+    // that carry a specific clock time. Local items fall through the same
+    // toast + snooze + notifiedIds machinery.
+    QList<TodoItem> candidates = lastRemoteItems_;
+    for (const auto &t : LocalTodoStore::loadForDate(today)) {
+        if (t.hasSpecificTime) candidates.append(t);
+    }
+
+    for (const auto &t : candidates) {
         if (t.done) continue;
         if (!t.hasSpecificTime) continue;     // skip all-day tasks
         if (!t.startTime.isValid()) continue;
@@ -1052,10 +1119,17 @@ void TodoWidget::checkDueReminders() {
         const QString taskId = t.id;
         const QString projectId = t.projectId;
         const QString baseUrl = cfg_.baseUrl;
+        const bool isLocal = t.local;
 
         auto *toast = new ReminderToast(t);
         connect(toast, &ReminderToast::markDoneRequested, this,
-                [this, taskId]() {
+                [this, taskId, isLocal]() {
+                    if (isLocal) {
+                        LocalTodoStore::setDone(taskId, true);
+                        statusLabel_->setText(QStringLiteral("已标记为完成"));
+                        refresh();
+                        return;
+                    }
                     if (!backend_) return;
                     backend_->setTaskDone(taskId, true,
                         [this](bool ok, const QString &err) {
@@ -1078,7 +1152,16 @@ void TodoWidget::checkDueReminders() {
                     ReminderStore::saveForDate(QDate::currentDate(), notifiedIds_);
                 });
         connect(toast, &ReminderToast::openRequested, this,
-                [baseUrl, projectId, taskId]() {
+                [this, baseUrl, projectId, taskId, isLocal]() {
+                    if (isLocal) {
+                        // No URL for a local todo — bring the main window
+                        // to the front so the user can see / edit it.
+                        if (minimized_) setMinimizedMode(false);
+                        if (!isVisible()) show();
+                        raise();
+                        activateWindow();
+                        return;
+                    }
                     QString url = baseUrl;
                     while (url.endsWith(QLatin1Char('/'))) url.chop(1);
                     if (!projectId.isEmpty() && !taskId.isEmpty()) {
@@ -1118,9 +1201,84 @@ void TodoWidget::checkDueReminders() {
 void TodoWidget::onQuickAdd() {
     const QString text = quickAdd_->text().trimmed();
     if (text.isEmpty()) return;
-    LocalTodoStore::add(text, QDate::currentDate());
+
+    // Parse natural language into {date, time, title}. Examples:
+    //   "10:30 开会"          → today 10:30, title "开会"
+    //   "明天 9:00 周报"      → tomorrow 09:00, title "周报"
+    //   "今晚 买电池"          → today 19:00, title "买电池"
+    const auto parsed = QuickAddParser::parse(text);
+    LocalTodoStore::add(parsed.title.isEmpty() ? text : parsed.title,
+                        parsed.date,
+                        parsed.hasSpecificTime ? parsed.time : QTime());
     quickAdd_->clear();
+
+    // Give the user a quick hint about what we understood.
+    if (parsed.hasSpecificTime) {
+        const QDate today = QDate::currentDate();
+        const qint64 diff = today.daysTo(parsed.date);
+        QString when;
+        if (diff == 0)       when = QStringLiteral("今天 ");
+        else if (diff == 1)  when = QStringLiteral("明天 ");
+        else if (diff == -1) when = QStringLiteral("昨天 ");
+        else                 when = parsed.date.toString("MM/dd ");
+        statusLabel_->setText(QStringLiteral("已添加: ") + when +
+                              parsed.time.toString("HH:mm"));
+    } else if (parsed.date != QDate::currentDate()) {
+        statusLabel_->setText(QStringLiteral("已添加到 ") +
+                              parsed.date.toString("MM/dd"));
+    }
+
     refresh();
+}
+
+void TodoWidget::onAiParse() {
+    const QString text = quickAdd_->text().trimmed();
+    if (text.isEmpty()) return;
+    if (!deepseek_ || !deepseek_->hasKey()) {
+        statusLabel_->setText(QStringLiteral("未配置 DeepSeek Key，请先到设置中填写"));
+        return;
+    }
+
+    // Disable the input + button while the LLM is working so the user
+    // doesn't double-submit. Re-enabled on every response path.
+    quickAdd_->setEnabled(false);
+    aiParseBtn_->setEnabled(false);
+    statusLabel_->setText(QStringLiteral("AI 解析中…"));
+
+    const QString originalText = text;
+    deepseek_->parseTodo(text, QDate::currentDate(),
+        [this, originalText](const DeepSeekClient::Result &r) {
+            quickAdd_->setEnabled(true);
+            aiParseBtn_->setEnabled(true);
+            if (!r.ok) {
+                // Fall back silently: record the raw text as a today entry
+                // so the user never loses their input, and surface the
+                // error in the status line.
+                LocalTodoStore::add(originalText, QDate::currentDate());
+                quickAdd_->clear();
+                statusLabel_->setText(
+                    QStringLiteral("AI 解析失败: ") + r.error);
+                refresh();
+                return;
+            }
+
+            LocalTodoStore::add(r.title, r.date,
+                                r.hasSpecificTime ? r.time : QTime());
+            quickAdd_->clear();
+
+            const QDate today = QDate::currentDate();
+            const qint64 diff = today.daysTo(r.date);
+            QString when;
+            if (diff == 0)       when = QStringLiteral("今天");
+            else if (diff == 1)  when = QStringLiteral("明天");
+            else if (diff == -1) when = QStringLiteral("昨天");
+            else                 when = r.date.toString("MM/dd");
+            if (r.hasSpecificTime) {
+                when += " " + r.time.toString("HH:mm");
+            }
+            statusLabel_->setText(QStringLiteral("AI 已添加: ") + when);
+            refresh();
+        });
 }
 
 void TodoWidget::toggleMinimized() {
@@ -1246,6 +1404,7 @@ void TodoWidget::setContentVisible(bool visible) {
     if (separator_) separator_->setVisible(visible);
     if (localSectionLabel_) localSectionLabel_->setVisible(visible);
     if (quickAdd_) quickAdd_->setVisible(visible);
+    if (aiParseBtn_) aiParseBtn_->setVisible(visible);
     if (statusLabel_) statusLabel_->setVisible(visible);
     if (localList_) {
         if (!visible) {

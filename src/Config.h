@@ -21,6 +21,11 @@ struct Config {
     // machines without any network code in this app.
     QString localTodoPath;
 
+    // Optional DeepSeek API key used by the quick-add "AI" button to parse
+    // free-form natural language into a structured todo. Empty = disabled.
+    // Stored obfuscated at rest using the same key derivation as password.
+    QString deepseekApiKey;
+
     // Remembered window form + placement — applied at next launch.
     QRect windowGeometry;      // expanded geometry
     bool  wasMinimized = false; // was collapsed to mini pill

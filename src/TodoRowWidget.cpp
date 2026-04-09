@@ -153,11 +153,16 @@ TodoRow *makeTodoRow(const TodoItem &t,
     title->setFullText(t.name);
 
     col->addWidget(title);
-    if (!t.local) {
+    // Remote items always show a time/project meta line. Local items only
+    // get one when the quick-add parser extracted a specific clock time.
+    const bool showMeta = !t.local || t.hasSpecificTime;
+    if (showMeta) {
         auto *meta = new ElideLabel();
         meta->setAttribute(Qt::WA_TranslucentBackground);
         QString metaText = formatTimePart(t);
-        if (!t.projectName.isEmpty()) metaText += "  ·  " + t.projectName;
+        if (!t.local && !t.projectName.isEmpty()) {
+            metaText += "  ·  " + t.projectName;
+        }
         meta->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         meta->setMinimumWidth(0);
         meta->setStyleSheet(QString(
