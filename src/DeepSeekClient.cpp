@@ -5,7 +5,9 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QPointer>
 #include <QRegularExpression>
+#include <QTimer>
 #include <QUrl>
 
 DeepSeekClient::DeepSeekClient(QObject *parent) : QObject(parent) {}
@@ -76,18 +78,42 @@ void DeepSeekClient::parseTodo(const QString &text, const QDate &today,
     req.setRawHeader("Authorization",
                      ("Bearer " + apiKey_.toUtf8()));
     req.setRawHeader("Accept", "application/json");
+    // Transfer-level timeout (Qt 5.15+): abort the reply if no bytes
+    // move for 15 s. This is the primary defence against a stuck
+    // request keeping the quick-add row disabled forever.
+    req.setTransferTimeout(15000);
 
     QNetworkReply *reply = nam_.post(
         req, QJsonDocument(body).toJson(QJsonDocument::Compact));
 
+    // Belt-and-suspenders watchdog: some TLS stalls don't surface via
+    // transferTimeout, so we also install a single-shot timer that
+    // aborts the reply after 20 s regardless of the transport state.
+    auto *watchdog = new QTimer(this);
+    watchdog->setSingleShot(true);
+    watchdog->setInterval(20000);
+    QPointer<QNetworkReply> replyPtr(reply);
+    connect(watchdog, &QTimer::timeout, this, [replyPtr]() {
+        if (replyPtr && replyPtr->isRunning()) {
+            replyPtr->abort();
+        }
+    });
+    watchdog->start();
+
     connect(reply, &QNetworkReply::finished, this,
-            [this, reply, cb]() {
+            [this, reply, cb, watchdog]() {
+        watchdog->stop();
+        watchdog->deleteLater();
         reply->deleteLater();
         Result r;
 
         if (reply->error() != QNetworkReply::NoError) {
             r.ok = false;
-            r.error = reply->errorString();
+            if (reply->error() == QNetworkReply::OperationCanceledError) {
+                r.error = QStringLiteral("请求超时");
+            } else {
+                r.error = reply->errorString();
+            }
             cb(r);
             return;
         }

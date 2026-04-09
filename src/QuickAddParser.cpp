@@ -1,3 +1,7 @@
+// See QuickAddParser.h for the supported surface — Chinese date/time
+// keywords plus bare HH:MM clocks. English relative-day words are not
+// handled; an LLM fallback (DeepSeekClient) covers them when enabled.
+
 #include "QuickAddParser.h"
 
 #include <QRegularExpression>
@@ -6,6 +10,10 @@
 namespace QuickAddParser {
 
 namespace {
+
+// Tracks whether a named time-of-day hinted at AM or PM so a later
+// numeric clock ("3点", "8:00") can be shifted into the right half.
+enum DayHalf { HalfNone, HalfAm, HalfPm };
 
 // Remove every occurrence of `needle` from `haystack`.
 void stripAll(QString &haystack, const QString &needle) {
@@ -38,38 +46,50 @@ bool applyDayKeyword(QString &text, QDate &date) {
 }
 
 // Try to match + apply a named time-of-day (早上 / 今晚 / 傍晚 / ...).
-// Some of these keywords also imply tomorrow (明早, 明晚).
-struct NamedTime { const char *zh; int hour; int minute; int dayOffset; };
+// Also emits an AM/PM hint so a subsequent numeric clock can be shifted
+// into the right half of the day. Some keywords also imply tomorrow
+// (明早, 明晚).
+struct NamedTime {
+    const char *zh;
+    int hour;
+    int minute;
+    int dayOffset;
+    DayHalf half;
+};
 
-bool applyNamedTime(QString &text, QDate &date, QTime &time, bool &hasTime) {
+bool applyNamedTime(QString &text, QDate &date, QTime &time,
+                    bool &hasTime, DayHalf &half) {
     static const NamedTime words[] = {
         // Tomorrow-shifted first so 明早/明晚 win over bare 早上/晚上.
-        {"明早",   7, 0, 1},
-        {"明晨",   7, 0, 1},
-        {"明晚",  19, 0, 1},
-        {"明天早上", 7, 0, 1},
-        {"明天晚上", 19, 0, 1},
+        {"明早",      7,  0, 1, HalfAm},
+        {"明晨",      7,  0, 1, HalfAm},
+        {"明晚",     19,  0, 1, HalfPm},
+        {"明天早上",  7,  0, 1, HalfAm},
+        {"明天上午",  9,  0, 1, HalfAm},
+        {"明天下午", 14,  0, 1, HalfPm},
+        {"明天晚上", 19,  0, 1, HalfPm},
 
-        {"今早",   7, 0, 0},
-        {"今晚",  19, 0, 0},
-        {"今晨",   7, 0, 0},
+        {"今早",      7,  0, 0, HalfAm},
+        {"今晨",      7,  0, 0, HalfAm},
+        {"今晚",     19,  0, 0, HalfPm},
 
-        {"清晨",   6, 30, 0},
-        {"早晨",   7,  0, 0},
-        {"早上",   8,  0, 0},
-        {"上午",   9,  0, 0},
-        {"中午",  12,  0, 0},
-        {"午后",  14,  0, 0},
-        {"下午",  14,  0, 0},
-        {"傍晚",  18,  0, 0},
-        {"晚上",  19,  0, 0},
-        {"深夜",  23,  0, 0},
+        {"清晨",      6, 30, 0, HalfAm},
+        {"早晨",      7,  0, 0, HalfAm},
+        {"早上",      8,  0, 0, HalfAm},
+        {"上午",      9,  0, 0, HalfAm},
+        {"中午",     12,  0, 0, HalfNone},
+        {"午后",     14,  0, 0, HalfPm},
+        {"下午",     14,  0, 0, HalfPm},
+        {"傍晚",     18,  0, 0, HalfPm},
+        {"晚上",     19,  0, 0, HalfPm},
+        {"深夜",     23,  0, 0, HalfPm},
     };
     for (const auto &w : words) {
         const QString key = QString::fromUtf8(w.zh);
         if (text.contains(key)) {
             time = QTime(w.hour, w.minute);
             hasTime = true;
+            half = w.half;
             if (w.dayOffset != 0) {
                 date = QDate::currentDate().addDays(w.dayOffset);
             }
@@ -82,20 +102,29 @@ bool applyNamedTime(QString &text, QDate &date, QTime &time, bool &hasTime) {
 
 // Apply an explicit clock: HH:MM / HH：MM (full-width colon) / H点 / H点M分.
 // Updates `time` and `hasTime` when a match is found, and removes the
-// matched characters from `text`.
-bool applyClock(QString &text, QTime &time, bool &hasTime) {
+// matched characters from `text`. `half` gives an AM/PM hint from an
+// earlier time-of-day keyword (下午, 晚上, ...) so "下午3点" → 15:00.
+bool applyClock(QString &text, QTime &time, bool &hasTime, DayHalf half) {
+    auto adjustForHalf = [half](int h) {
+        if (half == HalfPm && h < 12) return h + 12;
+        return h;
+    };
+
     // 24-hour HH:MM (half or full-width colon).
     static const QRegularExpression rxColon(QStringLiteral(
         R"((\d{1,2})\s*[:：]\s*(\d{1,2}))"));
     auto m = rxColon.match(text);
     if (m.hasMatch()) {
-        const int h  = m.captured(1).toInt();
+        int h  = m.captured(1).toInt();
         const int mm = m.captured(2).toInt();
         if (h >= 0 && h < 24 && mm >= 0 && mm < 60) {
-            time = QTime(h, mm);
-            hasTime = true;
-            text.remove(m.capturedStart(), m.capturedLength());
-            return true;
+            h = adjustForHalf(h);
+            if (h < 24) {
+                time = QTime(h, mm);
+                hasTime = true;
+                text.remove(m.capturedStart(), m.capturedLength());
+                return true;
+            }
         }
     }
 
@@ -104,13 +133,16 @@ bool applyClock(QString &text, QTime &time, bool &hasTime) {
         R"((\d{1,2})\s*点\s*(\d{1,2})?\s*分?)"));
     auto m2 = rxDian.match(text);
     if (m2.hasMatch()) {
-        const int h  = m2.captured(1).toInt();
+        int h  = m2.captured(1).toInt();
         const int mm = m2.captured(2).isEmpty() ? 0 : m2.captured(2).toInt();
         if (h >= 0 && h < 24 && mm >= 0 && mm < 60) {
-            time = QTime(h, mm);
-            hasTime = true;
-            text.remove(m2.capturedStart(), m2.capturedLength());
-            return true;
+            h = adjustForHalf(h);
+            if (h < 24) {
+                time = QTime(h, mm);
+                hasTime = true;
+                text.remove(m2.capturedStart(), m2.capturedLength());
+                return true;
+            }
         }
     }
     return false;
@@ -132,10 +164,13 @@ Parsed parse(const QString &text) {
     if (remaining.isEmpty()) return out;
 
     // Order matters: named time (明早/明晚) may override the day, so try
-    // it FIRST. Then fall through to explicit relative-day words.
-    applyNamedTime(remaining, out.date, out.time, out.hasSpecificTime);
+    // it FIRST. Then fall through to explicit relative-day words. The
+    // named-time pass also leaves an AM/PM hint that applyClock consumes
+    // so "下午3点" lands at 15:00 instead of 03:00.
+    DayHalf half = HalfNone;
+    applyNamedTime(remaining, out.date, out.time, out.hasSpecificTime, half);
     applyDayKeyword(remaining, out.date);
-    applyClock(remaining, out.time, out.hasSpecificTime);
+    applyClock(remaining, out.time, out.hasSpecificTime, half);
 
     out.title = collapseWhitespace(remaining);
     if (out.title.isEmpty()) {

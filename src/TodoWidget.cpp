@@ -1251,13 +1251,18 @@ void TodoWidget::onAiParse() {
             quickAdd_->setEnabled(true);
             aiParseBtn_->setEnabled(true);
             if (!r.ok) {
-                // Fall back silently: record the raw text as a today entry
-                // so the user never loses their input, and surface the
-                // error in the status line.
-                LocalTodoStore::add(originalText, QDate::currentDate());
+                // Fall back to the local parser's result so relative
+                // date/time words the offline parser *can* understand
+                // are still honored (e.g. "明天 9:00 周报" becomes
+                // tomorrow 09:00 even when DeepSeek times out).
+                const auto local = QuickAddParser::parse(originalText);
+                LocalTodoStore::add(
+                    local.title.isEmpty() ? originalText : local.title,
+                    local.date,
+                    local.hasSpecificTime ? local.time : QTime());
                 quickAdd_->clear();
                 statusLabel_->setText(
-                    QStringLiteral("AI 解析失败: ") + r.error);
+                    QStringLiteral("AI 解析失败（已用本地解析）: ") + r.error);
                 refresh();
                 return;
             }
