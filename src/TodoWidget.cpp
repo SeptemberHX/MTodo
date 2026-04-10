@@ -113,7 +113,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         prevDayBtn_->setText(QStringLiteral("◀"));
         prevDayBtn_->setCursor(Qt::PointingHandCursor);
         prevDayBtn_->setFocusPolicy(Qt::NoFocus);
-        prevDayBtn_->setFixedSize(16, 18);
+        prevDayBtn_->setFixedSize(16, 22);
         { QFont cf = prevDayBtn_->font(); cf.setPixelSize(11); prevDayBtn_->setFont(cf); }
         prevDayBtn_->setToolTip(QStringLiteral("前一天"));
         connect(prevDayBtn_, &QToolButton::clicked, this, [this]() {
@@ -126,6 +126,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         dateLabel_->setAlignment(Qt::AlignCenter);
         dateLabel_->setCursor(Qt::PointingHandCursor);
         dateLabel_->setToolTip(QStringLiteral("点击回到今天"));
+        dateLabel_->setFixedHeight(22);
         dateLabel_->setStyleSheet(
             "color: rgba(230, 237, 245, 220); background: transparent;"
             " font-size: 11px; padding: 0 1px;");
@@ -136,7 +137,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         nextDayBtn_->setText(QStringLiteral("▶"));
         nextDayBtn_->setCursor(Qt::PointingHandCursor);
         nextDayBtn_->setFocusPolicy(Qt::NoFocus);
-        nextDayBtn_->setFixedSize(16, 18);
+        nextDayBtn_->setFixedSize(16, 22);
         { QFont cf = nextDayBtn_->font(); cf.setPixelSize(11); nextDayBtn_->setFont(cf); }
         nextDayBtn_->setToolTip(QStringLiteral("后一天"));
         connect(nextDayBtn_, &QToolButton::clicked, this, [this]() {
