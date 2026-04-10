@@ -1131,7 +1131,7 @@ void TodoWidget::populateList(QListWidget *list, const QList<TodoItem> &items) {
                     }
                     statusLabel_->setText(QStringLiteral("正在更新…"));
                     backend_->setTaskDone(id, checked,
-                        [this, revert, checked](bool ok, const QString &err) {
+                        [this, revert, checked, id](bool ok, const QString &err) {
                             if (!ok) {
                                 revert(checked);
                                 statusLabel_->setText(
@@ -1140,6 +1140,25 @@ void TodoWidget::populateList(QListWidget *list, const QList<TodoItem> &items) {
                                 statusLabel_->setText(checked
                                     ? QStringLiteral("已标记为完成")
                                     : QStringLiteral("已恢复为未完成"));
+                                // Eagerly purge the item from our caches
+                                // so expanding from pill mode (which uses
+                                // the cached lists) doesn't resurrect the
+                                // old unchecked state.
+                                if (checked) {
+                                    auto purge = [&id](QList<TodoItem> &l) {
+                                        l.removeIf([&id](const TodoItem &t) {
+                                            return t.id == id;
+                                        });
+                                    };
+                                    purge(lastRemoteItems_);
+                                    purge(todayRemoteItems_);
+                                }
+                                // Refresh after a short delay so the
+                                // strikethrough animation finishes, then
+                                // the server's authoritative state is
+                                // fetched and the item disappears.
+                                QTimer::singleShot(300, this,
+                                                   &TodoWidget::refresh);
                             }
                         });
                 });
