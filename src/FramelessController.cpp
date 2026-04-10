@@ -223,6 +223,18 @@ void FramelessController::checkAutoHide() {
 
 bool FramelessController::handleMousePress(QMouseEvent *e) {
     if (e->button() == Qt::LeftButton) {
+#ifndef Q_OS_WIN
+        // On Linux, try native edge resize first; fall through to drag if
+        // the press isn't on an edge or startSystemResize fails.
+        if (!minimized_ && host_->windowHandle()) {
+            const Qt::Edges edges =
+                resizeEdgesForPos(host_->rect(), e->position().toPoint(), 6);
+            if (edges != Qt::Edges() &&
+                host_->windowHandle()->startSystemResize(edges)) {
+                return true; // consumed by the window manager
+            }
+        }
+#endif
         dragging_ = true;
         dragOffset_ = e->globalPosition().toPoint() -
                       host_->frameGeometry().topLeft();

@@ -496,6 +496,12 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     });
     connect(reminders_, &ReminderService::statusMessage, this,
             [this](const QString &msg) { statusLabel_->setText(msg); });
+    connect(reminders_, &ReminderService::bringToFrontRequested, this, [this]() {
+        if (frameless_->isMinimized()) frameless_->setMinimized(false);
+        if (!isVisible()) show();
+        raise();
+        activateWindow();
+    });
 
     // frameless_ was created earlier in the constructor so button connects
     // can reference it. Timers and watcher follow.
@@ -661,11 +667,11 @@ void TodoWidget::openSettings() {
     }
     if (localPathChanged) {
         LocalTodoStore::setOverridePath(cfg_.localTodoPath);
-        // TodoRepository's file watcher will pick up the new path on the
-        // next refresh (it reads LocalTodoStore::defaultPath() each time).
+        if (repo_) repo_->resetFileWatcher();
     }
     if (quickAddSvc_) quickAddSvc_->setDeepSeekKey(cfg_.deepseekApiKey);
     if (aiParseBtn_) aiParseBtn_->setEnabled(quickAddSvc_ && quickAddSvc_->hasAi());
+    if (reminders_) reminders_->setBaseUrl(cfg_.baseUrl);
     timer_->setInterval(std::max(15, cfg_.refreshSeconds) * 1000);
     rebuildBackend();
     refresh();

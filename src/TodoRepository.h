@@ -31,6 +31,9 @@ public:
     // Trigger a fetch from backend + local store.
     void refresh();
 
+    // Re-target the file watcher after LocalTodoStore::setOverridePath().
+    void resetFileWatcher();
+
     // Mark a task done/undone. Routes to backend or LocalTodoStore.
     // `cb` is called with (ok, error) for UI revert-on-failure.
     using DoneCallback = std::function<void(bool ok, const QString &err)>;

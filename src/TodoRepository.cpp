@@ -61,6 +61,19 @@ void TodoRepository::setupFileWatcher() {
     });
 }
 
+void TodoRepository::resetFileWatcher() {
+    if (fileWatcher_) {
+        QStringList old = fileWatcher_->files() + fileWatcher_->directories();
+        if (!old.isEmpty()) fileWatcher_->removePaths(old);
+    }
+    const QString localPath = LocalTodoStore::defaultPath();
+    const QFileInfo fi(localPath);
+    const QString dir = fi.absolutePath();
+    QDir().mkpath(dir);
+    fileWatcher_->addPath(dir);
+    if (fi.exists()) fileWatcher_->addPath(localPath);
+}
+
 void TodoRepository::onLocalFileChanged() {
     localItems_ = LocalTodoStore::loadForDate(viewDate_);
     emit dataChanged();
@@ -95,10 +108,12 @@ void TodoRepository::refresh() {
         });
 
     // Background-fetch today for reminders when viewing a non-today date.
+    // Emit dataChanged so ReminderService gets the fresh today data.
     if (date != today) {
         backend_->fetchTodosForDate(today,
             [this](const QList<TodoItem> &items, const QString &) {
                 todayRemoteItems_ = items;
+                emit dataChanged();
             });
     }
 }

@@ -110,7 +110,7 @@ void ReminderService::showToast(const TodoItem &t) {
     connect(toast, &ReminderToast::openRequested, this,
             [this, base, projectId, taskId, isLocal]() {
         if (isLocal) {
-            emit statusMessage(QStringLiteral("本地待办"));
+            emit bringToFrontRequested();
             return;
         }
         QString url = base;

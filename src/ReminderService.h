@@ -39,6 +39,9 @@ signals:
     void taskMarkedDone(const QString &id, bool isLocal);
     // Status text for the host to show in its status bar.
     void statusMessage(const QString &text);
+    // Emitted when a local toast's "打开" is clicked — the host should
+    // bring its main window to the front (the service doesn't own the UI).
+    void bringToFrontRequested();
 
 private slots:
     void check();
