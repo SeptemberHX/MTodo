@@ -138,27 +138,21 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     f.setPointSizeF(f.pointSizeF() + 1);
     f.setBold(true);
     titleLabel_->setFont(f);
+    // Pin the label to the same height as the 22 px toolbar buttons so the
+    // row doesn't grow to the font's full ascent+descent and shift the
+    // buttons' visual centre away from the text baseline.
+    titleLabel_->setFixedHeight(22);
     header->addWidget(titleLabel_, 0, Qt::AlignVCenter);
 
     // Date switcher sits right next to the title: ◀ MM/dd ▶.
     viewDate_ = QDate::currentDate();
     {
-        const QString chevronStyle =
-            "QToolButton {"
-            "  color: rgba(200, 212, 228, 180);"
-            "  background: transparent;"
-            "  border: none;"
-            "  padding: 0;"
-            "  font-size: 11px;"
-            "}"
-            "QToolButton:hover { color: #E6EDF5; }";
-
         prevDayBtn_ = new QToolButton();
         prevDayBtn_->setText(QStringLiteral("◀"));
         prevDayBtn_->setCursor(Qt::PointingHandCursor);
         prevDayBtn_->setFocusPolicy(Qt::NoFocus);
         prevDayBtn_->setFixedSize(16, 18);
-        prevDayBtn_->setStyleSheet(chevronStyle);
+        { QFont cf = prevDayBtn_->font(); cf.setPixelSize(11); prevDayBtn_->setFont(cf); }
         prevDayBtn_->setToolTip(QStringLiteral("前一天"));
         connect(prevDayBtn_, &QToolButton::clicked, this, [this]() {
             viewDate_ = viewDate_.addDays(-1);
@@ -181,7 +175,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         nextDayBtn_->setCursor(Qt::PointingHandCursor);
         nextDayBtn_->setFocusPolicy(Qt::NoFocus);
         nextDayBtn_->setFixedSize(16, 18);
-        nextDayBtn_->setStyleSheet(chevronStyle);
+        { QFont cf = nextDayBtn_->font(); cf.setPixelSize(11); nextDayBtn_->setFont(cf); }
         nextDayBtn_->setToolTip(QStringLiteral("后一天"));
         connect(nextDayBtn_, &QToolButton::clicked, this, [this]() {
             viewDate_ = viewDate_.addDays(1);
@@ -212,9 +206,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     openKodboxButton_->setFixedSize(22, 22);
     openKodboxButton_->setIcon(IconFactory::calendarIcon(14));
     openKodboxButton_->setIconSize(QSize(14, 14));
-    openKodboxButton_->setStyleSheet(
-        "QToolButton { background-color: #2A3342; border: none; border-radius: 11px; }"
-        "QToolButton:hover { background-color: #323C4E; }");
+    // Glass style inherited from the scoped TodoWidget QToolButton rule.
     connect(openKodboxButton_, &QToolButton::clicked, this, [this]() {
         QString url = cfg_.baseUrl;
         while (url.endsWith(QLatin1Char('/'))) url.chop(1);
@@ -230,9 +222,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     minimizeButton_->setFixedSize(22, 22);
     minimizeButton_->setIcon(IconFactory::shrinkIcon(14));
     minimizeButton_->setIconSize(QSize(14, 14));
-    minimizeButton_->setStyleSheet(
-        "QToolButton { background-color: #2A3342; border: none; border-radius: 11px; }"
-        "QToolButton:hover { background-color: #323C4E; }");
+    // Glass style inherited from the scoped TodoWidget QToolButton rule.
     connect(minimizeButton_, &QToolButton::clicked,
             this, &TodoWidget::toggleMinimized);
     header->addWidget(minimizeButton_, 0, Qt::AlignVCenter);
@@ -245,9 +235,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     menuButton_->setFixedSize(22, 22);
     menuButton_->setIcon(IconFactory::menuIcon(14));
     menuButton_->setIconSize(QSize(14, 14));
-    menuButton_->setStyleSheet(
-        "QToolButton { background-color: #2A3342; border: none; border-radius: 11px; }"
-        "QToolButton:hover { background-color: #323C4E; }");
+    // Glass style inherited from the scoped TodoWidget QToolButton rule.
     connect(menuButton_, &QToolButton::clicked, this, &TodoWidget::openMenu);
 
     root->addLayout(header);
@@ -486,10 +474,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         refreshBtn->setToolTip(QStringLiteral("立即刷新"));
         refreshBtn->setFixedSize(22, 22);
         refreshBtn->setText(QStringLiteral("↻"));
-        refreshBtn->setStyleSheet(
-            "QToolButton { color: #A8BCCF; background-color: #2A3342;"
-            " border: none; border-radius: 11px; font-size: 14px; }"
-            "QToolButton:hover { color: #E6EDF5; background-color: #323C4E; }");
+        { QFont rf = refreshBtn->font(); rf.setPixelSize(14); refreshBtn->setFont(rf); }
         connect(refreshBtn, &QToolButton::clicked,
                 this, &TodoWidget::refresh);
         bottomRow->addWidget(refreshBtn, 0, Qt::AlignVCenter);
@@ -506,6 +491,22 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         "TodoWidget QListWidget { background: transparent; color: %1; font-size: 13px; }"
         "TodoWidget QListWidget::item { padding: 0; margin: 1px 0; border-radius: 8px; }"
         "TodoWidget QListWidget::item:hover { background: rgba(255,255,255,22); }"
+        // --- Glass toolbar buttons (MPaste-style): invisible by default,
+        //     faint white tint on hover. Blends into the frosted backdrop.
+        "TodoWidget QToolButton {"
+        "    background: transparent;"
+        "    border: none;"
+        "    border-radius: 10px;"
+        "    padding: 2px;"
+        "    color: rgba(230, 237, 245, 210);"
+        "}"
+        "TodoWidget QToolButton:hover {"
+        "    background-color: rgba(255, 255, 255, 28);"
+        "}"
+        "TodoWidget QToolButton:pressed {"
+        "    background-color: rgba(255, 255, 255, 18);"
+        "}"
+        // --- Checkbox indicator (unchanged) ---
         "TodoWidget QCheckBox { background: transparent; spacing: 0; padding: 0; margin: 0; }"
         "TodoWidget QCheckBox::indicator {"
         "    width: 16px; height: 16px;"
@@ -960,7 +961,9 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
         //    low alpha lets the acrylic backdrop come through.
         QPainterPath body;
         body.addRoundedRect(r, radius, radius);
-        p.fillPath(body, windowBodyColor(cfg_.dark, opaqueFallback, 90, 232));
+        // Body alpha higher than the main window so the pill stays visible
+        // even on dark desktops / dark app windows behind it.
+        p.fillPath(body, windowBodyColor(cfg_.dark, opaqueFallback, 150, 232));
 
         // 2. Priority-colored disc on the left with the count.
         const qreal pad = 5.0;
@@ -975,7 +978,16 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
             nf.setPointSizeF(disc * 0.46);
             p.setFont(nf);
             p.setPen(QColor(255, 255, 255, 250));
-            p.drawText(discRect, Qt::AlignCenter, QString::number(count_));
+            // Qt::AlignCenter uses the full ascent+descent for vertical
+            // centering, but digits have no descenders so the text looks
+            // shifted upward. Use tightBoundingRect for precise visual
+            // centering of the actual glyph outlines.
+            const QString text = QString::number(count_);
+            const QFontMetricsF fm(nf);
+            const QRectF tight = fm.tightBoundingRect(text);
+            const qreal x = discRect.center().x() - tight.width() / 2.0 - tight.left();
+            const qreal y = discRect.center().y() - tight.height() / 2.0 - tight.top();
+            p.drawText(QPointF(x, y), text);
         }
 
         // 3. 2×2 caption block — "今日 / 待办" normally, or "今日 / 逾期 M"
@@ -988,27 +1000,60 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
             const qreal textLeft = discRect.right() + 6;
             const QRectF textRect(textLeft, r.top() + 2,
                                   r.right() - textLeft - 8, r.height() - 4);
-            QRectF top = textRect;
-            top.setHeight(textRect.height() / 2.0);
-            QRectF bot = textRect;
-            bot.setTop(top.bottom());
+
+            // Use tightBoundingRect to stack the two labels with minimal
+            // visual gap — font metrics include ascent/descent padding
+            // that inflates AlignBottom/AlignTop spacing.
+            const QFontMetricsF cfm(cf);
+            const QString topText = QStringLiteral("今日");
+            const QRectF topTight = cfm.tightBoundingRect(topText);
+            const qreal lineGap = 8.0;
+            const qreal totalH = topTight.height() + lineGap + topTight.height(); // approx same height for bot
+            const qreal startY = textRect.center().y() - totalH / 2.0;
 
             p.setPen(QColor(240, 244, 250, 240));
-            p.drawText(top, Qt::AlignCenter, QStringLiteral("今日"));
+            const qreal topX = textRect.center().x() - topTight.width() / 2.0 - topTight.left();
+            const qreal topY = startY - topTight.top();
+            p.drawText(QPointF(topX, topY), topText);
+
+            const qreal botBaseY = startY + topTight.height() + lineGap;
+            QRectF bot = textRect;
+            bot.setTop(botBaseY);
 
             if (overdueCount_ > 0) {
-                p.setPen(QColor(255, 118, 100, 240));
-                p.drawText(bot, Qt::AlignCenter,
-                           QStringLiteral("逾期%1").arg(overdueCount_));
+                // "逾期 " in muted red, then the count in bright bold red
+                // so the number pops visually.
+                const QString label = QStringLiteral("逾期 ");
+                const QString num = QString::number(overdueCount_);
+                const qreal totalW = cfm.horizontalAdvance(label) +
+                                     cfm.horizontalAdvance(num);
+                const qreal sx = textRect.center().x() - totalW / 2.0;
+                const qreal sy = botBaseY - cfm.tightBoundingRect(label).top();
+
+                p.setPen(QColor(255, 118, 100, 180));
+                p.drawText(QPointF(sx, sy), label);
+
+                QFont numFont = cf;
+                numFont.setPointSizeF(cf.pointSizeF() + 1.0);
+                p.setFont(numFont);
+                p.setPen(QColor(255, 118, 100, 255));
+                p.drawText(QPointF(sx + cfm.horizontalAdvance(label), sy),
+                           num);
+                p.setFont(cf);  // restore
             } else {
+                const QString botText = QStringLiteral("待办");
+                const QRectF botTight = cfm.tightBoundingRect(botText);
+                const qreal bx = textRect.center().x() - botTight.width() / 2.0 - botTight.left();
+                const qreal by = botBaseY - botTight.top();
                 p.setPen(QColor(240, 244, 250, 240));
-                p.drawText(bot, Qt::AlignCenter, QStringLiteral("待办"));
+                p.drawText(QPointF(bx, by), botText);
             }
         }
 
-        // 4. Thin luminous edge.
-        QPen edge(windowEdgeColor(opaqueFallback, 55));
-        edge.setWidth(1);
+        // 4. Luminous edge — brighter than the main window's so the pill
+        //    pops against dark backgrounds.
+        QPen edge(windowEdgeColor(opaqueFallback, 90));
+        edge.setWidthF(1.5);
         p.setPen(edge);
         p.setBrush(Qt::NoBrush);
         p.drawPath(body);
