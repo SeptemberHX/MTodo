@@ -12,8 +12,8 @@
 #include <QLabel>
 #include <QGroupBox>
 #include <QPainter>
-#include <QPainterPath>
 #include <QShowEvent>
+#include "SurfacePainter.h"
 #include <QMouseEvent>
 #include <QToolButton>
 #include <QPushButton>
@@ -143,24 +143,7 @@ void SettingsDialog::showEvent(QShowEvent *e) {
 void SettingsDialog::paintEvent(QPaintEvent *e) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const bool opaqueFallback = WindowBlurHelper::useOpaqueFallback();
-
-    // Clear to true transparent so the 4 corners outside the rounded shape
-    // don't show any leftover layer and DWM corner rounding can clip cleanly.
-    p.setCompositionMode(QPainter::CompositionMode_Clear);
-    p.fillRect(rect(), Qt::transparent);
-    p.setCompositionMode(QPainter::CompositionMode_SourceOver);
-
-    const qreal radius = 12.0;
-    QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    QPainterPath body;
-    body.addRoundedRect(r, radius, radius);
-    p.fillPath(body, opaqueFallback ? QColor(24, 31, 43, 236)
-                                    : QColor(18, 24, 36, 45));
-    p.setPen(opaqueFallback ? QColor(255, 255, 255, 72)
-                            : QColor(255, 255, 255, 45));
-    p.setBrush(Qt::NoBrush);
-    p.drawPath(body);
+    SurfacePainter::paintPanel(p, QRectF(rect()), 12.0, /*dark=*/true, 45);
     QDialog::paintEvent(e);
 }
 

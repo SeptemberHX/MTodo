@@ -5,7 +5,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
-#include <QPainterPath>
+#include "SurfacePainter.h"
 #include <QPushButton>
 #include <QScreen>
 #include <QShowEvent>
@@ -159,22 +159,7 @@ void ReminderToast::showEvent(QShowEvent *e) {
 void ReminderToast::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    const bool opaqueFallback = WindowBlurHelper::useOpaqueFallback();
-
-    p.setCompositionMode(QPainter::CompositionMode_Clear);
-    p.fillRect(rect(), Qt::transparent);
-    p.setCompositionMode(QPainter::CompositionMode_SourceOver);
-
-    const qreal radius = 8.0;
-    QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    QPainterPath body;
-    body.addRoundedRect(r, radius, radius);
-    p.fillPath(body, opaqueFallback ? QColor(24, 31, 43, 236)
-                                    : QColor(18, 24, 36, 45));
-    p.setPen(opaqueFallback ? QColor(255, 255, 255, 72)
-                            : QColor(255, 255, 255, 45));
-    p.setBrush(Qt::NoBrush);
-    p.drawPath(body);
+    SurfacePainter::paintPanel(p, QRectF(rect()), 8.0, /*dark=*/true, 45);
 }
 
 void ReminderToast::enterEvent(QEnterEvent *e) {

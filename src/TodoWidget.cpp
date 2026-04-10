@@ -5,14 +5,14 @@
 #include "SettingsDialog.h"
 #include "AboutDialog.h"
 #include "LocalTodoStore.h"
+#include "TodoRepository.h"
 #include "AppIcon.h"
 #include "TodoRowWidget.h"
 #include "IconFactory.h"
 #include "FrostedMenu.h"
-#include "ReminderStore.h"
-#include "ReminderToast.h"
-#include "QuickAddParser.h"
-#include "DeepSeekClient.h"
+#include "ReminderService.h"
+#include "QuickAddService.h"
+#include "SurfacePainter.h"
 
 #include <QLabel>
 #include <QListWidget>
@@ -32,8 +32,6 @@
 #include <QApplication>
 #include <QMessageBox>
 #include <QCheckBox>
-#include <QWindow>
-#include <QScreen>
 #include <QLineEdit>
 #include <QFrame>
 #include <QResizeEvent>
@@ -47,61 +45,14 @@
 #include <QFileInfo>
 #include <QIcon>
 #include <QPixmap>
-#include <QPropertyAnimation>
-#include <QEasingCurve>
 #include <QDesktopServices>
 #include <QUrl>
 
 #ifdef Q_OS_WIN
-#  include <windows.h>
-#  include <windowsx.h>
 #  include <dwmapi.h>
 #endif
 
 namespace {
-
-QColor windowBodyColor(bool dark, bool opaqueFallback, int translucentAlpha,
-                       int opaqueAlpha = 236) {
-    if (dark) {
-        return opaqueFallback ? QColor(24, 31, 43, opaqueAlpha)
-                              : QColor(18, 24, 36, translucentAlpha);
-    }
-    return opaqueFallback ? QColor(245, 248, 252, 245)
-                          : QColor(245, 248, 252, translucentAlpha);
-}
-
-QColor windowEdgeColor(bool opaqueFallback, int translucentAlpha) {
-    return opaqueFallback ? QColor(255, 255, 255, 72)
-                          : QColor(255, 255, 255, translucentAlpha);
-}
-
-Qt::Edges resizeEdgesForPos(const QRect &rect, const QPoint &pos, int bw) {
-    const bool left   = pos.x() >= 0 && pos.x() < bw;
-    const bool right  = pos.x() <= rect.width() && pos.x() >= rect.width() - bw;
-    const bool top    = pos.y() >= 0 && pos.y() < bw;
-    const bool bottom = pos.y() <= rect.height() && pos.y() >= rect.height() - bw;
-
-    // Match the Windows behavior: only edges resize, not corners.
-    if ((left || right) && (top || bottom)) return Qt::Edges();
-
-    Qt::Edges edges;
-    if (left)   edges |= Qt::LeftEdge;
-    if (right)  edges |= Qt::RightEdge;
-    if (top)    edges |= Qt::TopEdge;
-    if (bottom) edges |= Qt::BottomEdge;
-    return edges;
-}
-
-bool widgetTreeUnderMouse(const QWidget *widget) {
-    if (!widget || !widget->isVisible()) return false;
-    if (widget->underMouse()) return true;
-    const auto children =
-        widget->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly);
-    for (const QWidget *child : children) {
-        if (widgetTreeUnderMouse(child)) return true;
-    }
-    return false;
-}
 
 } // namespace
 
@@ -118,12 +69,23 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     // Window icon — shows in Alt-Tab and Task Manager for this process.
     setWindowIcon(makeAppIconMulti());
 
-    // Restore the saved expanded-window geometry if we have one.
-    if (cfg_.windowGeometry.isValid()) {
-        resize(cfg_.windowGeometry.size());
-        move(cfg_.windowGeometry.topLeft());
-        savedGeometry_ = cfg_.windowGeometry;
-    }
+    // Geometry restore is handled by frameless_->restoreState below.
+
+    // Create the frameless controller early so button connects can
+    // reference it during layout setup.
+    frameless_ = new FramelessController(this, this);
+    connect(frameless_, &FramelessController::contentShouldHide, this, [this]() {
+        setContentVisible(false);
+    });
+    connect(frameless_, &FramelessController::contentShouldShow, this, [this]() {
+        setContentVisible(true);
+        WindowBlurHelper::enableBlurBehind(this, cfg_.dark, true);
+        applyItems(lastRemoteItems_,
+                   LocalTodoStore::loadForDate(viewDate_));
+    });
+    connect(frameless_, &FramelessController::stateChanged, this, [this]() {
+        if (persistTimer_) persistTimer_->start();
+    });
 
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(6, 6, 8, 6);
@@ -224,7 +186,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     minimizeButton_->setIconSize(QSize(14, 14));
     // Glass style inherited from the scoped TodoWidget QToolButton rule.
     connect(minimizeButton_, &QToolButton::clicked,
-            this, &TodoWidget::toggleMinimized);
+            frameless_, &FramelessController::toggleMinimized);
     header->addWidget(minimizeButton_, 0, Qt::AlignVCenter);
 
     // Menu button is constructed here so its slots are wired, but it's
@@ -384,7 +346,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         "  background-color: rgba(45, 60, 90, 100);"
         "  border: 1px solid rgba(255, 255, 255, 25);"
         "}");
-    aiParseBtn_->setEnabled(!cfg_.deepseekApiKey.isEmpty());
+    // Enabled state is set after quickAddSvc_ is created below.
     connect(aiParseBtn_, &QToolButton::clicked, this, [this]() {
         onAiParse();
     });
@@ -404,56 +366,47 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     ctrlEnter->setContext(Qt::WidgetShortcut);
     connect(ctrlEnter, &QShortcut::activated, this, &TodoWidget::onAiParse);
 
-    deepseek_ = new DeepSeekClient(this);
-    deepseek_->setApiKey(cfg_.deepseekApiKey);
-
-    // Watch the local-todo JSON file AND its parent directory so that
-    // changes from external sync tools (OneDrive, Syncthing, …) or
-    // manual edits trigger a refresh. Watching the directory also covers
-    // the case where the file doesn't exist yet at startup (new path in
-    // settings, first sync hasn't arrived, etc.).
-    localFileWatcher_ = new QFileSystemWatcher(this);
-    localFileDebounce_ = new QTimer(this);
-    localFileDebounce_->setSingleShot(true);
-    localFileDebounce_->setInterval(300);
-    connect(localFileDebounce_, &QTimer::timeout,
-            this, &TodoWidget::refresh);
-
-    {
-        const QString localPath = LocalTodoStore::defaultPath();
-        const QFileInfo fi(localPath);
-        const QString dir = fi.absolutePath();
-        QDir().mkpath(dir);
-        localFileWatcher_->addPath(dir);
-        if (fi.exists()) {
-            localFileWatcher_->addPath(localPath);
-        }
-    }
-
-    connect(localFileWatcher_, &QFileSystemWatcher::directoryChanged,
-            this, [this](const QString &) {
-        // Directory changed — the file may have been created by a sync
-        // tool. Try to add a file-level watch if it now exists.
-        const QString path = LocalTodoStore::defaultPath();
-        if (QFile::exists(path) &&
-            !localFileWatcher_->files().contains(path)) {
-            localFileWatcher_->addPath(path);
-        }
-        localFileDebounce_->start();
+    quickAddSvc_ = new QuickAddService(this);
+    quickAddSvc_->setDeepSeekKey(cfg_.deepseekApiKey);
+    if (aiParseBtn_) aiParseBtn_->setEnabled(quickAddSvc_->hasAi());
+    connect(quickAddSvc_, &QuickAddService::added, this,
+            [this](const QString &summary) {
+        quickAdd_->clear();
+        if (!summary.isEmpty()) statusLabel_->setText(summary);
+        refresh();
+    });
+    connect(quickAddSvc_, &QuickAddService::aiStarted, this, [this]() {
+        quickAdd_->setEnabled(false);
+        if (aiParseBtn_) aiParseBtn_->setEnabled(false);
+        statusLabel_->setText(QStringLiteral("AI 解析中…"));
+    });
+    connect(quickAddSvc_, &QuickAddService::aiFinished, this, [this]() {
+        quickAdd_->setEnabled(true);
+        if (aiParseBtn_) aiParseBtn_->setEnabled(quickAddSvc_->hasAi());
     });
 
-    connect(localFileWatcher_, &QFileSystemWatcher::fileChanged,
-            this, [this](const QString &path) {
-        // Atomic writes (write-to-temp then rename) remove the old inode
-        // from the watch list. Re-add after a short delay so the new file
-        // has settled on disk.
-        if (!localFileWatcher_->files().contains(path)) {
-            QTimer::singleShot(200, this, [this, path]() {
-                if (localFileWatcher_ && QFile::exists(path))
-                    localFileWatcher_->addPath(path);
-            });
+    // TodoRepository owns the backend, local-file watcher, and data caches.
+    // TodoWidget subscribes to dataChanged and renders.
+    repo_ = new TodoRepository(this);
+    if (backend_) repo_->setBackend(backend_);
+    connect(repo_, &TodoRepository::refreshStarted, this, [this]() {
+        statusLabel_->setText(QStringLiteral("正在刷新…"));
+    });
+    connect(repo_, &TodoRepository::refreshError, this,
+            [this](const QString &err) {
+        statusLabel_->setText(QStringLiteral("错误: ") + err);
+    });
+    connect(repo_, &TodoRepository::dataChanged, this, [this]() {
+        lastRemoteItems_ = repo_->remoteItems();
+        applyItems(repo_->remoteItems(), repo_->localItems());
+        statusLabel_->setText(QStringLiteral("更新于 ") +
+                              QDateTime::currentDateTime().toString("HH:mm:ss"));
+        // Feed reminders with today's data.
+        if (reminders_) {
+            reminders_->updateCandidates(
+                repo_->todayRemoteItems(),
+                LocalTodoStore::loadForDate(QDate::currentDate()));
         }
-        localFileDebounce_->start();
     });
 
     // Bottom row: status text on the left, ≡ menu button on the right.
@@ -529,101 +482,22 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     connect(timer_, &QTimer::timeout, this, &TodoWidget::refresh);
     timer_->start();
 
-    // System tray for due-time notifications and a right-click menu.
-    if (QSystemTrayIcon::isSystemTrayAvailable()) {
-        tray_ = new QSystemTrayIcon(this);
-        tray_->setIcon(makeAppIconMulti());
-        tray_->setToolTip(QStringLiteral("MTodo"));
+    setupTray();
 
-        const auto bringToFront = [this]() {
-            if (minimized_) setMinimizedMode(false);
-            if (!isVisible()) show();
-            raise();
-            activateWindow();
-        };
+    // Reminder service — owns the poll timer, notifiedIds, snooze map,
+    // and toast lifecycle. TodoWidget just feeds it candidates and
+    // reacts to signals.
+    reminders_ = new ReminderService(this);
+    reminders_->setBaseUrl(cfg_.baseUrl);
+    if (backend_) reminders_->setBackend(backend_);
+    connect(reminders_, &ReminderService::taskMarkedDone, this, [this]() {
+        refresh();
+    });
+    connect(reminders_, &ReminderService::statusMessage, this,
+            [this](const QString &msg) { statusLabel_->setText(msg); });
 
-        // Don't apply applyFrostedMenu to the tray menu — frameless
-        // translucent popups don't track mouse hover reliably as system
-        // tray context menus on some Windows builds. Instead, use a dark
-        // QSS (opaque background) + DWM corner rounding for a nice shape
-        // without touching window flags. Native popup hover stays intact.
-        auto *trayMenu = new QMenu(this);
-        trayMenu->setFont(QApplication::font());
-        trayMenu->setStyleSheet(QStringLiteral(
-            "QMenu {"
-            "  background-color: rgb(28, 34, 46);"
-            "  border: 1px solid rgba(255, 255, 255, 35);"
-            "  padding: 6px 0;"
-            "  color: #D6DEE8;"
-            "  font-size: 13px;"
-            "}"
-            "QMenu::item {"
-            "  padding: 6px 28px 6px 16px;"
-            "  border-radius: 6px;"
-            "  margin: 1px 6px;"
-            "  color: #D6DEE8;"
-            "}"
-            "QMenu::item:selected {"
-            "  background-color: rgba(255, 255, 255, 30);"
-            "  color: #FFFFFF;"
-            "}"
-            "QMenu::separator {"
-            "  height: 1px;"
-            "  background: rgba(255, 255, 255, 20);"
-            "  margin: 4px 12px;"
-            "}"));
-#ifdef Q_OS_WIN
-        // Round the menu's corners via DWM and hide the default border.
-        QObject::connect(trayMenu, &QMenu::aboutToShow, trayMenu,
-                         [trayMenu]() {
-            HWND hwnd = reinterpret_cast<HWND>(trayMenu->winId());
-            DWORD pref = 2; // DWMWCP_ROUND
-            DwmSetWindowAttribute(hwnd, 33, &pref, sizeof(pref));
-            constexpr COLORREF none = 0xFFFFFFFE;
-            DwmSetWindowAttribute(hwnd, 34, &none, sizeof(none));
-        });
-#endif
-        trayMenu->addAction(QStringLiteral("显示"), this, bringToFront);
-        trayMenu->addAction(QStringLiteral("立即刷新"), this, &TodoWidget::refresh);
-        trayMenu->addAction(QStringLiteral("设置…"), this, &TodoWidget::openSettings);
-        trayMenu->addAction(QStringLiteral("关于…"), this, [this]() {
-            AboutDialog dlg(this);
-            dlg.exec();
-        });
-        trayMenu->addSeparator();
-        trayMenu->addAction(QStringLiteral("退出"), this, [this]() {
-            quitting_ = true;
-            saveWindowState();
-            qApp->quit();
-        });
-        tray_->setContextMenu(trayMenu);
-
-        // Clicking the balloon or the tray icon restores / focuses the widget.
-        connect(tray_, &QSystemTrayIcon::messageClicked, this, bringToFront);
-        connect(tray_, &QSystemTrayIcon::activated, this,
-                [bringToFront](QSystemTrayIcon::ActivationReason reason) {
-                    if (reason == QSystemTrayIcon::Trigger ||
-                        reason == QSystemTrayIcon::DoubleClick) {
-                        bringToFront();
-                    }
-                });
-        tray_->show();
-    }
-
-    notifiedIds_ = ReminderStore::loadForDate(QDate::currentDate());
-
-    // Minute-level timer to fire reminders even between refreshes.
-    reminderTimer_ = new QTimer(this);
-    reminderTimer_->setInterval(30 * 1000);
-    connect(reminderTimer_, &QTimer::timeout, this, &TodoWidget::checkDueReminders);
-    reminderTimer_->start();
-
-    // Edge auto-hide poll — cheap and avoids Qt's flaky enter/leave semantics
-    // on translucent frameless windows with child widgets. 100 ms keeps
-    // CPU usage negligible while still reacting within ~200 ms end-to-end.
-    hoverTimer_ = new QTimer(this);
-    hoverTimer_->setInterval(100);
-    connect(hoverTimer_, &QTimer::timeout, this, &TodoWidget::checkAutoHide);
+    // frameless_ was created earlier in the constructor so button connects
+    // can reference it. Timers and watcher follow.
 
     // Debounced window-state persistence — fires 800 ms after the last
     // move/resize/dock/minimise change so config.json reflects the latest
@@ -643,26 +517,93 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     rebuildBackend();
     QTimer::singleShot(0, this, &TodoWidget::refresh);
 
-    // Restore edge-dock state (enables auto-hide on mouse leave).
-    if (cfg_.dockEdge >= 1 && cfg_.dockEdge <= 3) {
-        dockedEdge_ = static_cast<DockEdge>(cfg_.dockEdge);
-        if (hoverTimer_ && !hoverTimer_->isActive()) hoverTimer_->start();
-    }
+    // Restore edge-dock + minimized state via the controller.
+    frameless_->restoreState(
+        cfg_.windowGeometry,
+        static_cast<FramelessController::DockEdge>(cfg_.dockEdge),
+        cfg_.wasMinimized);
+}
 
-    // Restore minimized-form state after the initial show/layout settles.
-    if (cfg_.wasMinimized) {
-        QTimer::singleShot(0, this, [this]() { setMinimizedMode(true); });
-    }
+void TodoWidget::setupTray() {
+    if (!QSystemTrayIcon::isSystemTrayAvailable()) return;
+
+    tray_ = new QSystemTrayIcon(this);
+    tray_->setIcon(makeAppIconMulti());
+    tray_->setToolTip(QStringLiteral("MTodo"));
+
+    const auto bringToFront = [this]() {
+        if (frameless_->isMinimized()) frameless_->setMinimized(false);
+        if (!isVisible()) show();
+        raise();
+        activateWindow();
+    };
+
+    auto *trayMenu = new QMenu(this);
+    trayMenu->setFont(QApplication::font());
+    trayMenu->setStyleSheet(QStringLiteral(
+        "QMenu {"
+        "  background-color: rgb(28, 34, 46);"
+        "  border: 1px solid rgba(255, 255, 255, 35);"
+        "  padding: 6px 0;"
+        "  color: #D6DEE8;"
+        "  font-size: 13px;"
+        "}"
+        "QMenu::item {"
+        "  padding: 6px 28px 6px 16px;"
+        "  border-radius: 6px;"
+        "  margin: 1px 6px;"
+        "  color: #D6DEE8;"
+        "}"
+        "QMenu::item:selected {"
+        "  background-color: rgba(255, 255, 255, 30);"
+        "  color: #FFFFFF;"
+        "}"
+        "QMenu::separator {"
+        "  height: 1px;"
+        "  background: rgba(255, 255, 255, 20);"
+        "  margin: 4px 12px;"
+        "}"));
+#ifdef Q_OS_WIN
+    QObject::connect(trayMenu, &QMenu::aboutToShow, trayMenu,
+                     [trayMenu]() {
+        HWND hwnd = reinterpret_cast<HWND>(trayMenu->winId());
+        DWORD pref = 2;
+        DwmSetWindowAttribute(hwnd, 33, &pref, sizeof(pref));
+        constexpr COLORREF none = 0xFFFFFFFE;
+        DwmSetWindowAttribute(hwnd, 34, &none, sizeof(none));
+    });
+#endif
+    trayMenu->addAction(QStringLiteral("显示"), this, bringToFront);
+    trayMenu->addAction(QStringLiteral("立即刷新"), this, &TodoWidget::refresh);
+    trayMenu->addAction(QStringLiteral("设置…"), this, &TodoWidget::openSettings);
+    trayMenu->addAction(QStringLiteral("关于…"), this, [this]() {
+        AboutDialog dlg(this);
+        dlg.exec();
+    });
+    trayMenu->addSeparator();
+    trayMenu->addAction(QStringLiteral("退出"), this, [this]() {
+        quitting_ = true;
+        saveWindowState();
+        qApp->quit();
+    });
+    tray_->setContextMenu(trayMenu);
+
+    connect(tray_, &QSystemTrayIcon::messageClicked, this, bringToFront);
+    connect(tray_, &QSystemTrayIcon::activated, this,
+            [bringToFront](QSystemTrayIcon::ActivationReason reason) {
+                if (reason == QSystemTrayIcon::Trigger ||
+                    reason == QSystemTrayIcon::DoubleClick) {
+                    bringToFront();
+                }
+            });
+    tray_->show();
 }
 
 void TodoWidget::saveWindowState() {
-    // Always store the last-known expanded geometry, not the pill's geom.
-    const QRect g = (minimized_ || animating_)
-                        ? savedGeometry_
-                        : geometry();
+    const QRect g = frameless_->expandedGeometry();
     if (g.isValid()) cfg_.windowGeometry = g;
-    cfg_.wasMinimized = minimized_;
-    cfg_.dockEdge = static_cast<int>(dockedEdge_);
+    cfg_.wasMinimized = frameless_->isMinimized();
+    cfg_.dockEdge = static_cast<int>(frameless_->dockedEdge());
     QString err;
     cfg_.save(&err);
 }
@@ -674,6 +615,8 @@ void TodoWidget::rebuildBackend() {
     }
     backend_ = factory_(cfg_);
     if (backend_) backend_->setParent(this);
+    if (repo_) repo_->setBackend(backend_);
+    if (reminders_) reminders_->setBackend(backend_);
 }
 
 void TodoWidget::openMenu() {
@@ -717,78 +660,37 @@ void TodoWidget::openSettings() {
     }
     if (localPathChanged) {
         LocalTodoStore::setOverridePath(cfg_.localTodoPath);
-        // Move the file watcher to the new path + its parent directory.
-        if (localFileWatcher_) {
-            QStringList old = localFileWatcher_->files() +
-                              localFileWatcher_->directories();
-            if (!old.isEmpty()) localFileWatcher_->removePaths(old);
-            const QString newPath = LocalTodoStore::defaultPath();
-            const QFileInfo fi(newPath);
-            const QString dir = fi.absolutePath();
-            QDir().mkpath(dir);
-            localFileWatcher_->addPath(dir);
-            if (fi.exists()) localFileWatcher_->addPath(newPath);
-        }
+        // TodoRepository's file watcher will pick up the new path on the
+        // next refresh (it reads LocalTodoStore::defaultPath() each time).
     }
-    if (deepseek_) deepseek_->setApiKey(cfg_.deepseekApiKey);
-    if (aiParseBtn_) aiParseBtn_->setEnabled(!cfg_.deepseekApiKey.isEmpty());
+    if (quickAddSvc_) quickAddSvc_->setDeepSeekKey(cfg_.deepseekApiKey);
+    if (aiParseBtn_) aiParseBtn_->setEnabled(quickAddSvc_ && quickAddSvc_->hasAi());
     timer_->setInterval(std::max(15, cfg_.refreshSeconds) * 1000);
     rebuildBackend();
     refresh();
 }
 
-void TodoWidget::updateExpandedMask() {
-    // Big window relies on DWM's own corner rounding (DWMWCP_ROUND), so we
-    // don't apply a setMask here — SetWindowRgn is ignored by DWM acrylic on
-    // layered windows anyway. Kept as a no-op for compat.
-    clearMask();
-}
+// updateExpandedMask and screen DPI hook — moved to FramelessController.
 
 void TodoWidget::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
+    frameless_->handleShowEvent();
     if (!blurApplied_) {
         WindowBlurHelper::enableBlurBehind(this, cfg_.dark, /*roundCorners=*/true);
         blurApplied_ = true;
-    }
-    // Hook into screen changes once the QWindow is available, so we can
-    // restore the original physical size when the window crosses a DPI
-    // boundary between monitors.
-    if (!screenHookInstalled_ && windowHandle()) {
-        lockedPhysicalSize_ = size() * devicePixelRatioF();
-        connect(windowHandle(), &QWindow::screenChanged, this,
-                [this](QScreen *scr) {
-                    if (!scr || !lockedPhysicalSize_.isValid()) return;
-                    const qreal dpr = scr->devicePixelRatio();
-                    const QSize newLogical(
-                        qRound(lockedPhysicalSize_.width()  / dpr),
-                        qRound(lockedPhysicalSize_.height() / dpr));
-                    if (newLogical != size()) {
-                        inScreenChange_ = true;
-                        resize(newLogical);
-                        inScreenChange_ = false;
-                    }
-                });
-        screenHookInstalled_ = true;
     }
 }
 
 void TodoWidget::resizeEvent(QResizeEvent *e) {
     QWidget::resizeEvent(e);
-    // Only record the "user intended" physical size on deliberate resizes.
-    // Ignore resizes we triggered ourselves in response to a screen change
-    // or while animating between states.
-    if (!inScreenChange_ && !animating_) {
-        const qreal dpr = devicePixelRatioF();
-        lockedPhysicalSize_ = QSize(
-            qRound(e->size().width()  * dpr),
-            qRound(e->size().height() * dpr));
-        if (persistTimer_) persistTimer_->start();
-    }
+    frameless_->handleResizeEvent(e->size());
+    if (!frameless_->isAnimating() && persistTimer_)
+        persistTimer_->start();
 }
 
 void TodoWidget::moveEvent(QMoveEvent *e) {
     QWidget::moveEvent(e);
-    if (!animating_ && !inScreenChange_ && persistTimer_) {
+    if (!frameless_->isAnimating() && persistTimer_) {
         persistTimer_->start();
     }
 }
@@ -837,95 +739,28 @@ void TodoWidget::closeEvent(QCloseEvent *e) {
 }
 
 void TodoWidget::mousePressEvent(QMouseEvent *e) {
-    if (e->button() == Qt::LeftButton) {
-#ifndef Q_OS_WIN
-        if (!minimized_ && windowHandle()) {
-            const Qt::Edges edges = resizeEdgesForPos(rect(), e->position().toPoint(), 6);
-            if (edges != Qt::Edges() && windowHandle()->startSystemResize(edges)) {
-                e->accept();
-                return;
-            }
-        }
-#endif
-        dragging_ = true;
-        dragOffset_ = e->globalPosition().toPoint() - frameGeometry().topLeft();
-    }
+    frameless_->handleMousePress(e);
     QWidget::mousePressEvent(e);
 }
 
 void TodoWidget::mouseMoveEvent(QMouseEvent *e) {
-#ifndef Q_OS_WIN
-    if (!dragging_ && !minimized_) {
-        const Qt::Edges edges = resizeEdgesForPos(rect(), e->position().toPoint(), 6);
-        if (edges == Qt::LeftEdge || edges == Qt::RightEdge) {
-            setCursor(Qt::SizeHorCursor);
-        } else if (edges == Qt::TopEdge || edges == Qt::BottomEdge) {
-            setCursor(Qt::SizeVerCursor);
-        } else {
-            unsetCursor();
-        }
-    }
-#endif
-    if (dragging_ && (e->buttons() & Qt::LeftButton)) {
-        move(e->globalPosition().toPoint() - dragOffset_);
-    }
+    frameless_->handleMouseMove(e);
     QWidget::mouseMoveEvent(e);
 }
 
 void TodoWidget::mouseReleaseEvent(QMouseEvent *e) {
-    if (dragging_ && e->button() == Qt::LeftButton) {
-        dragging_ = false;
-        snapToEdges();
-    }
+    frameless_->handleMouseRelease(e);
     QWidget::mouseReleaseEvent(e);
 }
 
 void TodoWidget::mouseDoubleClickEvent(QMouseEvent *e) {
-    if (minimized_ && e->button() == Qt::LeftButton) {
-        dragging_ = false; // the press that preceded the double-click set this
-        setMinimizedMode(false);
-        e->accept();
-        return;
-    }
+    if (frameless_->handleDoubleClick(e)) return;
     QWidget::mouseDoubleClickEvent(e);
 }
 
 bool TodoWidget::nativeEvent(const QByteArray &eventType, void *message, qintptr *result) {
-#ifdef Q_OS_WIN
-    if (eventType == "windows_generic_MSG") {
-        MSG *msg = static_cast<MSG *>(message);
-        if (minimized_) {
-            // No edge-resize in the tiny pill — skip hit-testing.
-            return QWidget::nativeEvent(eventType, message, result);
-        }
-        if (msg->message == WM_NCHITTEST) {
-            const int bw = 6; // resize grip thickness in px
-            POINT pt{ GET_X_LPARAM(msg->lParam), GET_Y_LPARAM(msg->lParam) };
-            RECT wr;
-            GetWindowRect(reinterpret_cast<HWND>(winId()), &wr);
-            const int x = pt.x - wr.left;
-            const int y = pt.y - wr.top;
-            const int w = wr.right - wr.left;
-            const int h = wr.bottom - wr.top;
-            const bool left   = x >= 0 && x <  bw;
-            const bool right  = x <= w && x >= w - bw;
-            const bool top    = y >= 0 && y <  bw;
-            const bool bottom = y <= h && y >= h - bw;
-            // Corners are intentionally NOT resize zones — drop them through
-            // to default handling so the user can only resize via edges.
-            if ((left || right) && (top || bottom)) {
-                // fall through
-            } else if (left)   { *result = HTLEFT;   return true; }
-            else if (right)    { *result = HTRIGHT;  return true; }
-            else if (top)      { *result = HTTOP;    return true; }
-            else if (bottom)   { *result = HTBOTTOM; return true; }
-        }
-    }
-#else
-    Q_UNUSED(eventType);
-    Q_UNUSED(message);
-    Q_UNUSED(result);
-#endif
+    if (frameless_->handleNativeEvent(eventType, message, result))
+        return true;
     return QWidget::nativeEvent(eventType, message, result);
 }
 
@@ -934,6 +769,96 @@ QColor TodoWidget::badgeColor() const {
     if (topPriority_ <= 2) return QColor(235, 64, 52, 235);
     if (topPriority_ <= 5) return QColor(245, 158, 11, 235);
     return QColor(34, 170, 90, 235);
+}
+
+void TodoWidget::paintPill(QPainter &p) {
+    const bool opaque = WindowBlurHelper::useOpaqueFallback();
+    const qreal radius = 8.0;
+    const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+
+    // Body — higher alpha than the big window so the pill pops on dark bgs.
+    QPainterPath body;
+    body.addRoundedRect(r, radius, radius);
+    p.fillPath(body, SurfacePainter::bodyColor(cfg_.dark, opaque, 150, 232));
+
+    // Priority-colored disc with the count.
+    const qreal pad = 5.0;
+    const qreal disc = rect().height() - pad * 2.0;
+    const QRectF discRect(r.left() + pad, r.top() + pad, disc, disc);
+    p.setBrush(badgeColor());
+    p.setPen(Qt::NoPen);
+    p.drawEllipse(discRect);
+    {
+        QFont nf = font();
+        nf.setBold(true);
+        nf.setPointSizeF(disc * 0.46);
+        p.setFont(nf);
+        p.setPen(QColor(255, 255, 255, 250));
+        const QString text = QString::number(count_);
+        const QFontMetricsF fm(nf);
+        const QRectF tight = fm.tightBoundingRect(text);
+        const qreal x = discRect.center().x() - tight.width() / 2.0 - tight.left();
+        const qreal y = discRect.center().y() - tight.height() / 2.0 - tight.top();
+        p.drawText(QPointF(x, y), text);
+    }
+
+    // 2×2 caption: "今日 / 待办" or "今日 / 逾期 N".
+    {
+        QFont cf = font();
+        cf.setBold(true);
+        cf.setPointSizeF(font().pointSizeF() - 0.5);
+        p.setFont(cf);
+        const qreal textLeft = discRect.right() + 6;
+        const QRectF textRect(textLeft, r.top() + 2,
+                              r.right() - textLeft - 8, r.height() - 4);
+
+        const QFontMetricsF cfm(cf);
+        const QString topText = QStringLiteral("今日");
+        const QRectF topTight = cfm.tightBoundingRect(topText);
+        const qreal lineGap = 8.0;
+        const qreal totalH = topTight.height() + lineGap + topTight.height();
+        const qreal startY = textRect.center().y() - totalH / 2.0;
+
+        p.setPen(QColor(240, 244, 250, 240));
+        p.drawText(QPointF(
+            textRect.center().x() - topTight.width() / 2.0 - topTight.left(),
+            startY - topTight.top()), topText);
+
+        const qreal botBaseY = startY + topTight.height() + lineGap;
+
+        if (overdueCount_ > 0) {
+            const QString label = QStringLiteral("逾期 ");
+            const QString num = QString::number(overdueCount_);
+            const qreal totalW = cfm.horizontalAdvance(label) +
+                                 cfm.horizontalAdvance(num);
+            const qreal sx = textRect.center().x() - totalW / 2.0;
+            const qreal sy = botBaseY - cfm.tightBoundingRect(label).top();
+
+            p.setPen(QColor(255, 118, 100, 180));
+            p.drawText(QPointF(sx, sy), label);
+
+            QFont numFont = cf;
+            numFont.setPointSizeF(cf.pointSizeF() + 1.0);
+            p.setFont(numFont);
+            p.setPen(QColor(255, 118, 100, 255));
+            p.drawText(QPointF(sx + cfm.horizontalAdvance(label), sy), num);
+            p.setFont(cf);
+        } else {
+            const QString botText = QStringLiteral("待办");
+            const QRectF botTight = cfm.tightBoundingRect(botText);
+            p.setPen(QColor(240, 244, 250, 240));
+            p.drawText(QPointF(
+                textRect.center().x() - botTight.width() / 2.0 - botTight.left(),
+                botBaseY - botTight.top()), botText);
+        }
+    }
+
+    // Luminous edge — brighter than the big window's for dark bgs.
+    QPen edge(SurfacePainter::edgeColor(opaque, 90));
+    edge.setWidthF(1.5);
+    p.setPen(edge);
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(body);
 }
 
 void TodoWidget::paintEvent(QPaintEvent *e) {
@@ -949,127 +874,20 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
     p.fillRect(rect(), Qt::transparent);
     p.setCompositionMode(QPainter::CompositionMode_SourceOver);
 
-    if (minimized_ && !animating_) {
-        // ----- minimized pill: compact count + 2×2 caption -----
-        // Radius matches DWM DWMWCP_ROUND (~8 px) so the painted edge and
-        // DWM's clipped HWND edge align cleanly.
-        const qreal radius = 8.0;
-        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-
-        // 1. Frosted body — pill has blur re-enabled (respects setMask on
-        //    Win11 once the mask is applied before the blur flag), so a
-        //    low alpha lets the acrylic backdrop come through.
-        QPainterPath body;
-        body.addRoundedRect(r, radius, radius);
-        // Body alpha higher than the main window so the pill stays visible
-        // even on dark desktops / dark app windows behind it.
-        p.fillPath(body, windowBodyColor(cfg_.dark, opaqueFallback, 150, 232));
-
-        // 2. Priority-colored disc on the left with the count.
-        const qreal pad = 5.0;
-        const qreal disc = rect().height() - pad * 2.0;
-        const QRectF discRect(r.left() + pad, r.top() + pad, disc, disc);
-        p.setBrush(badgeColor());
-        p.setPen(Qt::NoPen);
-        p.drawEllipse(discRect);
-        {
-            QFont nf = font();
-            nf.setBold(true);
-            nf.setPointSizeF(disc * 0.46);
-            p.setFont(nf);
-            p.setPen(QColor(255, 255, 255, 250));
-            // Qt::AlignCenter uses the full ascent+descent for vertical
-            // centering, but digits have no descenders so the text looks
-            // shifted upward. Use tightBoundingRect for precise visual
-            // centering of the actual glyph outlines.
-            const QString text = QString::number(count_);
-            const QFontMetricsF fm(nf);
-            const QRectF tight = fm.tightBoundingRect(text);
-            const qreal x = discRect.center().x() - tight.width() / 2.0 - tight.left();
-            const qreal y = discRect.center().y() - tight.height() / 2.0 - tight.top();
-            p.drawText(QPointF(x, y), text);
-        }
-
-        // 3. 2×2 caption block — "今日 / 待办" normally, or "今日 / 逾期 M"
-        //    when there are overdue items. The overdue line is red.
-        {
-            QFont cf = font();
-            cf.setBold(true);
-            cf.setPointSizeF(font().pointSizeF() - 0.5);
-            p.setFont(cf);
-            const qreal textLeft = discRect.right() + 6;
-            const QRectF textRect(textLeft, r.top() + 2,
-                                  r.right() - textLeft - 8, r.height() - 4);
-
-            // Use tightBoundingRect to stack the two labels with minimal
-            // visual gap — font metrics include ascent/descent padding
-            // that inflates AlignBottom/AlignTop spacing.
-            const QFontMetricsF cfm(cf);
-            const QString topText = QStringLiteral("今日");
-            const QRectF topTight = cfm.tightBoundingRect(topText);
-            const qreal lineGap = 8.0;
-            const qreal totalH = topTight.height() + lineGap + topTight.height(); // approx same height for bot
-            const qreal startY = textRect.center().y() - totalH / 2.0;
-
-            p.setPen(QColor(240, 244, 250, 240));
-            const qreal topX = textRect.center().x() - topTight.width() / 2.0 - topTight.left();
-            const qreal topY = startY - topTight.top();
-            p.drawText(QPointF(topX, topY), topText);
-
-            const qreal botBaseY = startY + topTight.height() + lineGap;
-            QRectF bot = textRect;
-            bot.setTop(botBaseY);
-
-            if (overdueCount_ > 0) {
-                // "逾期 " in muted red, then the count in bright bold red
-                // so the number pops visually.
-                const QString label = QStringLiteral("逾期 ");
-                const QString num = QString::number(overdueCount_);
-                const qreal totalW = cfm.horizontalAdvance(label) +
-                                     cfm.horizontalAdvance(num);
-                const qreal sx = textRect.center().x() - totalW / 2.0;
-                const qreal sy = botBaseY - cfm.tightBoundingRect(label).top();
-
-                p.setPen(QColor(255, 118, 100, 180));
-                p.drawText(QPointF(sx, sy), label);
-
-                QFont numFont = cf;
-                numFont.setPointSizeF(cf.pointSizeF() + 1.0);
-                p.setFont(numFont);
-                p.setPen(QColor(255, 118, 100, 255));
-                p.drawText(QPointF(sx + cfm.horizontalAdvance(label), sy),
-                           num);
-                p.setFont(cf);  // restore
-            } else {
-                const QString botText = QStringLiteral("待办");
-                const QRectF botTight = cfm.tightBoundingRect(botText);
-                const qreal bx = textRect.center().x() - botTight.width() / 2.0 - botTight.left();
-                const qreal by = botBaseY - botTight.top();
-                p.setPen(QColor(240, 244, 250, 240));
-                p.drawText(QPointF(bx, by), botText);
-            }
-        }
-
-        // 4. Luminous edge — brighter than the main window's so the pill
-        //    pops against dark backgrounds.
-        QPen edge(windowEdgeColor(opaqueFallback, 90));
-        edge.setWidthF(1.5);
-        p.setPen(edge);
-        p.setBrush(Qt::NoBrush);
-        p.drawPath(body);
-
+    if (frameless_->isMinimized() && !frameless_->isAnimating()) {
+        paintPill(p);
         QWidget::paintEvent(e);
         return;
     }
 
     // Animation-only path: just the rounded body, no content.
-    if (animating_) {
+    if (frameless_->isAnimating()) {
         const qreal animR = qMin<qreal>(8.0, rect().height() / 2.0);
         const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
         QPainterPath body;
         body.addRoundedRect(r, animR, animR);
-        p.fillPath(body, windowBodyColor(cfg_.dark, opaqueFallback, 90, 232));
-        QPen edge(windowEdgeColor(opaqueFallback, 45));
+        p.fillPath(body, SurfacePainter::bodyColor(cfg_.dark, opaqueFallback, 90, 232));
+        QPen edge(SurfacePainter::edgeColor(opaqueFallback, 45));
         edge.setWidth(1);
         p.setPen(edge);
         p.setBrush(Qt::NoBrush);
@@ -1078,25 +896,9 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
         return;
     }
 
-    // Paint radius matches DWM's DWMWCP_ROUND (~8 px on Win11) so the two
-    // edges align and no acrylic crescent leaks past the painted body.
-    const qreal radius = 8.0;
-    QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-
-    // 2. Rounded translucent body (a single path → no seams). Very low alpha
-    //    so the DWM acrylic blur dominates and the window looks properly
-    //    frosted — only a faint dark tint on top of the blurred backdrop.
-    QPainterPath body;
-    body.addRoundedRect(r, radius, radius);
-    p.fillPath(body, windowBodyColor(cfg_.dark, opaqueFallback, 28, 236));
-
-    // 3. Thin luminous edge.
-    QPen edge(windowEdgeColor(opaqueFallback, 40));
-    edge.setWidth(1);
-    p.setPen(edge);
-    p.setBrush(Qt::NoBrush);
-    p.drawPath(body);
-
+    // Normal big window: paint radius 8 matches DWM's DWMWCP_ROUND.
+    SurfacePainter::paintPanel(p, QRectF(rect()), 8.0, cfg_.dark,
+                               /*bodyAlpha=*/28, /*edgeAlpha=*/40);
     QWidget::paintEvent(e);
 }
 
@@ -1111,8 +913,7 @@ void TodoWidget::populateList(QListWidget *list, const QList<TodoItem> &items) {
         std::function<void()> onDelete;
         if (isLocal) {
             onDelete = [this, id]() {
-                LocalTodoStore::remove(id);
-                refresh();
+                repo_->removeLocal(id);
             };
         }
 
@@ -1155,59 +956,30 @@ void TodoWidget::populateList(QListWidget *list, const QList<TodoItem> &items) {
         };
 
         if (cb) {
-            if (isLocal) {
-                // Local: persist to the JSON store, then refresh. Failures
-                // shouldn't happen for local writes, but we still revert on
-                // a write error for safety.
-                connect(cb, &QCheckBox::toggled, this,
-                        [this, id, revert](bool checked) {
-                    LocalTodoStore::setDone(id, checked);
-                    QTimer::singleShot(180, this, &TodoWidget::refresh);
-                });
-            } else {
-                // Remote: call backend; on failure revert the checkbox so
-                // the UI mirrors the real server state.
-                connect(cb, &QCheckBox::toggled, this,
-                        [this, id, revert](bool checked) {
-                    if (!backend_) {
-                        revert(checked);
-                        statusLabel_->setText(QStringLiteral("未连接后台，无法修改状态"));
-                        return;
-                    }
+            // Both local and remote route through the repository. It
+            // handles the backend call / local-store write and eagerly
+            // purges the cache on success; the revert lambda catches
+            // failures for the UI.
+            connect(cb, &QCheckBox::toggled, this,
+                    [this, id, isLocal, revert](bool checked) {
+                if (!isLocal) {
                     statusLabel_->setText(QStringLiteral("正在更新…"));
-                    backend_->setTaskDone(id, checked,
-                        [this, revert, checked, id](bool ok, const QString &err) {
-                            if (!ok) {
-                                revert(checked);
-                                statusLabel_->setText(
-                                    QStringLiteral("更新失败: ") + err);
-                            } else {
-                                statusLabel_->setText(checked
-                                    ? QStringLiteral("已标记为完成")
-                                    : QStringLiteral("已恢复为未完成"));
-                                // Eagerly purge the item from our caches
-                                // so expanding from pill mode (which uses
-                                // the cached lists) doesn't resurrect the
-                                // old unchecked state.
-                                if (checked) {
-                                    auto purge = [&id](QList<TodoItem> &l) {
-                                        l.removeIf([&id](const TodoItem &t) {
-                                            return t.id == id;
-                                        });
-                                    };
-                                    purge(lastRemoteItems_);
-                                    purge(todayRemoteItems_);
-                                }
-                                // Refresh after a short delay so the
-                                // strikethrough animation finishes, then
-                                // the server's authoritative state is
-                                // fetched and the item disappears.
-                                QTimer::singleShot(300, this,
-                                                   &TodoWidget::refresh);
-                            }
-                        });
-                });
-            }
+                }
+                repo_->setDone(id, isLocal, checked,
+                    [this, revert, checked](bool ok, const QString &err) {
+                        if (!ok) {
+                            revert(checked);
+                            statusLabel_->setText(
+                                QStringLiteral("更新失败: ") + err);
+                        } else {
+                            statusLabel_->setText(checked
+                                ? QStringLiteral("已标记为完成")
+                                : QStringLiteral("已恢复为未完成"));
+                            QTimer::singleShot(300, this,
+                                               &TodoWidget::refresh);
+                        }
+                    });
+            });
         }
 
         auto *li = new QListWidgetItem();
@@ -1223,10 +995,6 @@ void TodoWidget::populateList(QListWidget *list, const QList<TodoItem> &items) {
 void TodoWidget::applyItems(const QList<TodoItem> &remoteItems,
                             const QList<TodoItem> &localItems) {
     lastRemoteItems_ = remoteItems;
-    // When the view is on today, the display data IS the reminder data.
-    if (viewDate_ == QDate::currentDate()) {
-        todayRemoteItems_ = remoteItems;
-    }
     topPriority_ = 9;
 
     // Split backend items into overdue and in-range. "Overdue" is defined
@@ -1278,7 +1046,7 @@ void TodoWidget::applyItems(const QList<TodoItem> &remoteItems,
     // on-screen. Otherwise the minimized-mode pill briefly shows the
     // overdue list between the constructor's initial paint and the
     // setContentVisible(false) that enters pill mode.
-    const bool chromeVisible = !minimized_ && !animating_;
+    const bool chromeVisible = !frameless_->isMinimized() && !frameless_->isAnimating();
     if (chromeVisible) {
         overdueLabel_->setVisible(showOverdue);
         overdueList_->setVisible(showOverdue);
@@ -1318,315 +1086,30 @@ void TodoWidget::applyItems(const QList<TodoItem> &remoteItems,
     }
 
     badge_->setState(count_, badgeColor());
-    checkDueReminders();
+    // Reminder feeding is handled in the repo_->dataChanged handler.
     update();
 }
 
-void TodoWidget::checkDueReminders() {
-    const QDate today = QDate::currentDate();
-    // Midnight roll-over: start tomorrow fresh.
-    static QDate lastNotifiedDate = today;
-    if (today != lastNotifiedDate) {
-        notifiedIds_ = ReminderStore::loadForDate(today);
-        snoozedUntil_.clear();
-        lastNotifiedDate = today;
-    }
-
-    const QDateTime now = QDateTime::currentDateTime();
-    bool changed = false;
-
-    // Use todayRemoteItems_ (always today, regardless of viewDate_) so
-    // reminders keep firing even when the user is viewing yesterday or
-    // tomorrow. Local items with a specific clock time are unioned in.
-    QList<TodoItem> candidates = todayRemoteItems_;
-    for (const auto &t : LocalTodoStore::loadForDate(today)) {
-        if (t.hasSpecificTime) candidates.append(t);
-    }
-
-    for (const auto &t : candidates) {
-        if (t.done) continue;
-        if (!t.hasSpecificTime) continue;     // skip all-day tasks
-        if (!t.startTime.isValid()) continue;
-
-        // Honor an active snooze (set by the toast's "稍后 10 分" button).
-        const auto snIt = snoozedUntil_.constFind(t.id);
-        if (snIt != snoozedUntil_.constEnd()) {
-            if (now < snIt.value()) continue;
-            snoozedUntil_.remove(t.id);
-        }
-
-        if (notifiedIds_.contains(t.id)) continue;
-
-        const qint64 msPast = t.startTime.msecsTo(now);
-        // Fire within a 5-minute window after the start time. Tasks whose
-        // start time is in the future don't fire; tasks whose start time
-        // passed more than 5 minutes ago are considered stale (e.g. the
-        // app was closed) and we silently skip them.
-        if (msPast < 0) continue;
-        if (msPast > 5 * 60 * 1000) {
-            notifiedIds_.insert(t.id); // mark to avoid future stale checks
-            changed = true;
-            continue;
-        }
-
-        // Capture the id/name so the toast's callbacks survive the row
-        // being destroyed by a later refresh.
-        const QString taskId = t.id;
-        const QString projectId = t.projectId;
-        const QString baseUrl = cfg_.baseUrl;
-        const bool isLocal = t.local;
-
-        auto *toast = new ReminderToast(t);
-        connect(toast, &ReminderToast::markDoneRequested, this,
-                [this, taskId, isLocal]() {
-                    if (isLocal) {
-                        LocalTodoStore::setDone(taskId, true);
-                        statusLabel_->setText(QStringLiteral("已标记为完成"));
-                        refresh();
-                        return;
-                    }
-                    if (!backend_) return;
-                    backend_->setTaskDone(taskId, true,
-                        [this](bool ok, const QString &err) {
-                            if (!ok) {
-                                statusLabel_->setText(
-                                    QStringLiteral("更新失败: ") + err);
-                            } else {
-                                statusLabel_->setText(
-                                    QStringLiteral("已标记为完成"));
-                                refresh();
-                            }
-                        });
-                });
-        connect(toast, &ReminderToast::snoozeRequested, this,
-                [this, taskId]() {
-                    // Push the next reminder 10 minutes into the future.
-                    snoozedUntil_[taskId] =
-                        QDateTime::currentDateTime().addSecs(10 * 60);
-                    notifiedIds_.remove(taskId);
-                    ReminderStore::saveForDate(QDate::currentDate(), notifiedIds_);
-                });
-        connect(toast, &ReminderToast::openRequested, this,
-                [this, baseUrl, projectId, taskId, isLocal]() {
-                    if (isLocal) {
-                        // No URL for a local todo — bring the main window
-                        // to the front so the user can see / edit it.
-                        if (minimized_) setMinimizedMode(false);
-                        if (!isVisible()) show();
-                        raise();
-                        activateWindow();
-                        return;
-                    }
-                    QString url = baseUrl;
-                    while (url.endsWith(QLatin1Char('/'))) url.chop(1);
-                    if (!projectId.isEmpty() && !taskId.isEmpty()) {
-                        url += QStringLiteral("/#project/%1&id=%2")
-                                   .arg(projectId, taskId);
-                    }
-                    QDesktopServices::openUrl(QUrl(url));
-                });
-
-        toast->popup();
-        notifiedIds_.insert(t.id);
-        changed = true;
-    }
-
-    if (changed) ReminderStore::saveForDate(today, notifiedIds_);
-}
+// checkDueReminders — moved to ReminderService.
 
 void TodoWidget::onQuickAdd() {
     const QString text = quickAdd_->text().trimmed();
     if (text.isEmpty()) return;
-
-    // Parse natural language into {date, time, title}. Examples:
-    //   "10:30 开会"          → today 10:30, title "开会"
-    //   "明天 9:00 周报"      → tomorrow 09:00, title "周报"
-    //   "今晚 买电池"          → today 19:00, title "买电池"
-    const auto parsed = QuickAddParser::parse(text);
-    LocalTodoStore::add(parsed.title.isEmpty() ? text : parsed.title,
-                        parsed.date,
-                        parsed.hasSpecificTime ? parsed.time : QTime());
-    quickAdd_->clear();
-
-    // Give the user a quick hint about what we understood.
-    if (parsed.hasSpecificTime) {
-        const QDate today = QDate::currentDate();
-        const qint64 diff = today.daysTo(parsed.date);
-        QString when;
-        if (diff == 0)       when = QStringLiteral("今天 ");
-        else if (diff == 1)  when = QStringLiteral("明天 ");
-        else if (diff == -1) when = QStringLiteral("昨天 ");
-        else                 when = parsed.date.toString("MM/dd ");
-        statusLabel_->setText(QStringLiteral("已添加: ") + when +
-                              parsed.time.toString("HH:mm"));
-    } else if (parsed.date != QDate::currentDate()) {
-        statusLabel_->setText(QStringLiteral("已添加到 ") +
-                              parsed.date.toString("MM/dd"));
-    }
-
-    refresh();
+    quickAddSvc_->addLocal(text, QDate::currentDate());
 }
 
 void TodoWidget::onAiParse() {
     const QString text = quickAdd_->text().trimmed();
     if (text.isEmpty()) return;
-    if (!deepseek_ || !deepseek_->hasKey()) {
+    if (!quickAddSvc_->hasAi()) {
         statusLabel_->setText(QStringLiteral("未配置 DeepSeek Key，请先到设置中填写"));
         return;
     }
-
-    // Disable the input + button while the LLM is working so the user
-    // doesn't double-submit. Re-enabled on every response path.
-    quickAdd_->setEnabled(false);
-    aiParseBtn_->setEnabled(false);
-    statusLabel_->setText(QStringLiteral("AI 解析中…"));
-
-    const QString originalText = text;
-    deepseek_->parseTodo(text, QDate::currentDate(),
-        [this, originalText](const DeepSeekClient::Result &r) {
-            quickAdd_->setEnabled(true);
-            aiParseBtn_->setEnabled(true);
-            if (!r.ok) {
-                // Fall back to the local parser's result so relative
-                // date/time words the offline parser *can* understand
-                // are still honored (e.g. "明天 9:00 周报" becomes
-                // tomorrow 09:00 even when DeepSeek times out).
-                const auto local = QuickAddParser::parse(originalText);
-                LocalTodoStore::add(
-                    local.title.isEmpty() ? originalText : local.title,
-                    local.date,
-                    local.hasSpecificTime ? local.time : QTime());
-                quickAdd_->clear();
-                statusLabel_->setText(
-                    QStringLiteral("AI 解析失败（已用本地解析）: ") + r.error);
-                refresh();
-                return;
-            }
-
-            LocalTodoStore::add(r.title, r.date,
-                                r.hasSpecificTime ? r.time : QTime());
-            quickAdd_->clear();
-
-            const QDate today = QDate::currentDate();
-            const qint64 diff = today.daysTo(r.date);
-            QString when;
-            if (diff == 0)       when = QStringLiteral("今天");
-            else if (diff == 1)  when = QStringLiteral("明天");
-            else if (diff == -1) when = QStringLiteral("昨天");
-            else                 when = r.date.toString("MM/dd");
-            if (r.hasSpecificTime) {
-                when += " " + r.time.toString("HH:mm");
-            }
-            statusLabel_->setText(QStringLiteral("AI 已添加: ") + when);
-            refresh();
-        });
+    quickAddSvc_->addWithAi(text, QDate::currentDate());
 }
 
-void TodoWidget::toggleMinimized() {
-    setMinimizedMode(!minimized_);
-}
-
-void TodoWidget::snapToEdges() {
-    // Decide whether the current window position should be snapped to a
-    // screen edge. Called after every drag release.
-    QScreen *scr = screen();
-    if (!scr) { dockedEdge_ = DockNone; hoverTimer_->stop(); return; }
-    const QRect avail = scr->availableGeometry();
-    const int threshold = 20;
-
-    const QRect g = geometry();
-    DockEdge newEdge = DockNone;
-    QRect newGeom = g;
-
-    if (g.left() - avail.left() <= threshold) {
-        newEdge = DockLeft;
-        newGeom.moveLeft(avail.left());
-    } else if (avail.right() - g.right() <= threshold) {
-        newEdge = DockRight;
-        newGeom.moveRight(avail.right());
-    } else if (g.top() - avail.top() <= threshold) {
-        newEdge = DockTop;
-        newGeom.moveTop(avail.top());
-    }
-
-    if (newEdge != DockNone) {
-        setGeometry(newGeom);
-        dockedEdge_ = newEdge;
-        // When docked, savedGeometry_ stores the expanded shape at the edge
-        // so auto-hide / expand can round-trip.
-        if (!minimized_) savedGeometry_ = newGeom;
-        if (!hoverTimer_->isActive()) hoverTimer_->start();
-    } else {
-        dockedEdge_ = DockNone;
-        hoverTimer_->stop();
-        outsideSinceMs_ = 0;
-    }
-    if (persistTimer_) persistTimer_->start();
-}
-
-QRect TodoWidget::dockedMiniRect(int miniW, int miniH) const {
-    QScreen *scr = screen();
-    if (!scr || dockedEdge_ == DockNone) {
-        const QRect g = savedGeometry_.isValid() ? savedGeometry_ : geometry();
-        return QRect(g.right() - miniW + 1, g.top(), miniW, miniH);
-    }
-    const QRect avail = scr->availableGeometry();
-    const QRect g = savedGeometry_.isValid() ? savedGeometry_ : geometry();
-
-    switch (dockedEdge_) {
-        case DockLeft: {
-            int y = g.top() + (g.height() - miniH) / 2;
-            y = qBound(avail.top(), y, avail.bottom() - miniH);
-            return QRect(avail.left(), y, miniW, miniH);
-        }
-        case DockRight: {
-            int y = g.top() + (g.height() - miniH) / 2;
-            y = qBound(avail.top(), y, avail.bottom() - miniH);
-            return QRect(avail.right() - miniW + 1, y, miniW, miniH);
-        }
-        case DockTop: {
-            int x = g.left() + (g.width() - miniW) / 2;
-            x = qBound(avail.left(), x, avail.right() - miniW);
-            return QRect(x, avail.top(), miniW, miniH);
-        }
-        default:
-            return QRect(g.right() - miniW + 1, g.top(), miniW, miniH);
-    }
-}
-
-void TodoWidget::checkAutoHide() {
-    if (dockedEdge_ == DockNone) return;
-    // Don't auto-hide while a popup menu (≡ or right-click) is open —
-    // the cursor is over the QMenu which is a separate top-level window,
-    // so geometry().contains(cursor) returns false and would collapse us.
-    if (QApplication::activePopupWidget()) return;
-    const bool inside = WindowBlurHelper::useOpaqueFallback()
-        ? widgetTreeUnderMouse(this)
-        : geometry().contains(QCursor::pos());
-
-    if (!minimized_) {
-        // Full window visible. If cursor is outside for long enough, collapse.
-        // Short debounce (~60ms = one extra poll) just to avoid flicker on
-        // the exact edge; anything more feels laggy.
-        if (!inside) {
-            const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-            if (outsideSinceMs_ == 0) {
-                outsideSinceMs_ = nowMs;
-            } else if (nowMs - outsideSinceMs_ >= 60) {
-                setMinimizedMode(true);
-                outsideSinceMs_ = 0;
-            }
-        } else {
-            outsideSinceMs_ = 0;
-        }
-    } else {
-        // Pill at the edge. Cursor over pill → expand.
-        if (inside) {
-            setMinimizedMode(false);
-            outsideSinceMs_ = 0;
-        }
-    }
-}
+// toggleMinimized, snapToEdges, dockedMiniRect, checkAutoHide — all moved
+// to FramelessController.
 
 void TodoWidget::setContentVisible(bool visible) {
     if (titleLabel_) titleLabel_->setVisible(visible);
@@ -1663,150 +1146,10 @@ void TodoWidget::setContentVisible(bool visible) {
     }
 }
 
-void TodoWidget::setMinimizedMode(bool on) {
-    // Already where we want to be — and no in-flight animation to redirect.
-    if (on == minimized_ && !animating_) return;
-    // Animation already heading in the requested direction.
-    if (on == minimized_) return;
-
-    // Cancel any in-flight animation (we might be reversing direction).
-    if (currentAnim_) {
-        currentAnim_->stop();
-        currentAnim_ = nullptr;
-    }
-
-    // Capture the expanded geometry right before we start shrinking.
-    if (on && !minimized_ && !animating_) {
-        savedGeometry_ = geometry();
-    }
-
-    // Desired state is applied immediately; paintEvent uses !animating_ to
-    // suppress "pill content" drawing until the animation finishes.
-    minimized_ = on;
-    animating_ = true;
-
-    setContentVisible(false);
-    clearMask();
-    setMinimumSize(0, 0);
-    setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-    // Keep the acrylic blur ON during the animation. Disabling and
-    // re-enabling it caused DWM to sometimes cache ACCENT_DISABLED so
-    // the pill never regained its frosted look. The trade-off is a brief
-    // (~220 ms) rectangular acrylic leak at the corners while the window
-    // resizes, which is barely perceptible.
-
-    const int miniW = 96, miniH = 44;
-    QRect endRect;
-    if (on) {
-        endRect = dockedMiniRect(miniW, miniH);
-    } else {
-        endRect = savedGeometry_.isValid()
-                    ? savedGeometry_
-                    : QRect(geometry().topLeft(), QSize(300, 400));
-    }
-
-    auto *anim = new QPropertyAnimation(this, "geometry", this);
-    anim->setDuration(220);
-    anim->setStartValue(geometry());
-    anim->setEndValue(endRect);
-    anim->setEasingCurve(QEasingCurve::OutCubic);
-    connect(anim, &QPropertyAnimation::finished, this, [this]() {
-        animating_ = false;
-        currentAnim_ = nullptr;
-
-        if (minimized_) {
-            const int miniW = 96, miniH = 44;
-            setMinimumSize(miniW, miniH);
-            setMaximumSize(miniW, miniH);
-            // No mask: SetWindowRgn is ignored by DWM when acrylic is on a
-            // layered window. Instead, rely on DWM's own corner rounding
-            // (DWMWCP_ROUND, ~8 px) with a matching paint radius. The pill
-            // becomes a compact rounded rectangle — real frost, crisp edges.
-            clearMask();
-            WindowBlurHelper::enableBlurBehind(this, cfg_.dark,
-                                               /*roundCorners=*/true);
-        } else {
-            clearMask();
-            setMinimumSize(220, 220);
-            setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-            setContentVisible(true);
-            // Back to the big window: DWM rounds corners, paint radius 8
-            // matches.
-            WindowBlurHelper::enableBlurBehind(this, cfg_.dark,
-                                               /*roundCorners=*/true);
-            lockedPhysicalSize_ = size() * devicePixelRatioF();
-            // Re-apply section visibility now that chrome is back — the
-            // cached items already reflect the latest state so no network
-            // round-trip is needed.
-            applyItems(lastRemoteItems_,
-                       LocalTodoStore::loadForDate(viewDate_));
-        }
-        if (persistTimer_) persistTimer_->start();
-        update();
-    });
-    currentAnim_ = anim;
-    anim->start(QAbstractAnimation::DeleteWhenStopped);
-    update();
-}
+// setMinimizedMode — moved to FramelessController::setMinimized.
 
 void TodoWidget::refresh() {
-    // Rolled over past midnight? Snap the viewed date back to today.
-    const QDate today = QDate::currentDate();
-    if (!viewDate_.isValid()) viewDate_ = today;
-    const QDate date = viewDate_;
-    const QList<TodoItem> localItems = LocalTodoStore::loadForDate(date);
-
-    if (!cfg_.isConfigured() || !backend_) {
-        // Backend unconfigured — show a hint in the top list and still let the
-        // user add / check off local items in the bottom section.
-        overdueLabel_->setVisible(false);
-        overdueList_->setVisible(false);
-        if (overdueSeparator_) overdueSeparator_->setVisible(false);
-        list_->clear();
-        count_ = localItems.size();
-        topPriority_ = 9;
-        auto *hint = new QListWidgetItem(QStringLiteral(
-            "尚未配置日程账号\n\n点击右上角 ≡ → 设置…\n"
-            "或在下方添加本地待办"));
-        hint->setForeground(QColor(220, 225, 235));
-        hint->setTextAlignment(Qt::AlignCenter);
-        hint->setSizeHint(QSize(0, 80));
-        list_->addItem(hint);
-
-        populateList(localList_, localItems);
-        const int localRows = localItems.size();
-        const int kCap = 28 * 5 + 4;
-        localList_->setMinimumHeight(0);
-        localList_->setMaximumHeight(localRows == 0 ? 0
-                                                     : qMin(kCap, localRows * 28 + 4));
-        localList_->setVisible(localRows > 0);
-        badge_->setState(count_, badgeColor());
-        statusLabel_->setText(QStringLiteral("未配置后台"));
-        update();
-        return;
-    }
-
-    statusLabel_->setText(QStringLiteral("正在刷新…"));
-    backend_->fetchTodosForDate(date,
-        [this, localItems](const QList<TodoItem> &items, const QString &err) {
-            if (!err.isEmpty()) {
-                applyItems({}, localItems);
-                statusLabel_->setText(QStringLiteral("错误: ") + err);
-                return;
-            }
-            applyItems(items, localItems);
-            statusLabel_->setText(QStringLiteral("更新于 ") +
-                                  QDateTime::currentDateTime().toString("HH:mm:ss"));
-        });
-
-    // When the user is viewing a non-today date, also background-fetch
-    // today's items so checkDueReminders can still fire on time. Without
-    // this the reminder source (todayRemoteItems_) goes stale as soon as
-    // the user pages to yesterday or tomorrow.
-    if (date != today && cfg_.isConfigured() && backend_) {
-        backend_->fetchTodosForDate(today,
-            [this](const QList<TodoItem> &items, const QString &) {
-                todayRemoteItems_ = items;
-            });
-    }
+    if (!viewDate_.isValid()) viewDate_ = QDate::currentDate();
+    repo_->setViewDate(viewDate_);
+    repo_->refresh();
 }

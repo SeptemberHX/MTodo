@@ -58,6 +58,15 @@ set(MTODO_SOURCES
         src/QuickAddParser.cpp
         src/DeepSeekClient.h
         src/DeepSeekClient.cpp
+        src/FramelessController.h
+        src/FramelessController.cpp
+        src/SurfacePainter.h
+        src/ReminderService.h
+        src/ReminderService.cpp
+        src/QuickAddService.h
+        src/QuickAddService.cpp
+        src/TodoRepository.h
+        src/TodoRepository.cpp
 )
 
 add_executable(MTodo ${MTODO_SOURCES})
