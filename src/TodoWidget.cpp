@@ -428,6 +428,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     // reacts to signals.
     reminders_ = new ReminderService(this);
     reminders_->setBaseUrl(cfg_.baseUrl);
+    reminders_->setDark(theme_.isDark);
     if (backend_) reminders_->setBackend(backend_);
     connect(reminders_, &ReminderService::taskMarkedDone, this, [this]() {
         refresh();
@@ -571,6 +572,28 @@ void TodoWidget::applyTheme() {
             "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; background: transparent; }"
         ).arg(hBg, hHov));
     }
+
+    // Update tray context menu styling.
+    if (tray_ && tray_->contextMenu()) {
+        const auto &T = theme_;
+        const QString bg  = Theme::rgb(T.menuBgOpaque);
+        const QString bdr = Theme::rgba(T.menuBorderOpaque);
+        const QString fg  = Theme::rgba(T.textPrimary);
+        const QString hbg = Theme::rgba(T.menuHoverBg);
+        const QString hfg = Theme::rgba(T.menuHoverFg);
+        const QString sep = Theme::rgba(T.menuSep);
+        tray_->contextMenu()->setStyleSheet(QString(
+            "QMenu { background-color: %1; border: 1px solid %2;"
+            "  padding: 6px 0; color: %3; font-size: 13px; }"
+            "QMenu::item { padding: 6px 28px 6px 16px; border-radius: 6px;"
+            "  margin: 1px 6px; color: %3; }"
+            "QMenu::item:selected { background-color: %4; color: %5; }"
+            "QMenu::separator { height: 1px; background: %6; margin: 4px 12px; }"
+        ).arg(bg, bdr, fg, hbg, hfg, sep));
+    }
+
+    // Keep reminder toasts in sync with current theme.
+    if (reminders_) reminders_->setDark(theme_.isDark);
 }
 
 void TodoWidget::setupTray() {

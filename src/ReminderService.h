@@ -28,6 +28,7 @@ public:
 
     void setBackend(ITodoBackend *b) { backend_ = b; }
     void setBaseUrl(const QString &url) { baseUrl_ = url; }
+    void setDark(bool d) { dark_ = d; }
 
     // Call whenever the candidate item lists change (refresh, check, etc.).
     void updateCandidates(const QList<TodoItem> &remoteItems,
@@ -51,6 +52,7 @@ private:
 
     ITodoBackend *backend_ = nullptr;
     QString baseUrl_;
+    bool dark_ = true;
     QTimer *timer_ = nullptr;
 
     QList<TodoItem> candidates_;

@@ -77,7 +77,7 @@ void ReminderService::showToast(const TodoItem &t) {
     const bool isLocal = t.local;
     const QString base = baseUrl_;
 
-    auto *toast = new ReminderToast(t);
+    auto *toast = new ReminderToast(t, dark_);
 
     connect(toast, &ReminderToast::markDoneRequested, this,
             [this, taskId, isLocal]() {

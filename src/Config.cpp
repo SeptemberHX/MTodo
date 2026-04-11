@@ -11,6 +11,8 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QSysInfo>
+#include <QGuiApplication>
+#include <QPalette>
 #include <QProcessEnvironment>
 
 QString Config::defaultPath() {
@@ -111,7 +113,9 @@ Config Config::loadOrCreateDefault(QString *errorOut) {
                        QSettings::NativeFormat);
         cfg.dark = (reg.value("AppsUseLightTheme", 0).toInt() == 0);
 #else
-        cfg.dark = true; // default dark on Linux / unknown
+        // Cross-platform fallback: check palette brightness.
+        const auto bg = QGuiApplication::palette().color(QPalette::Window);
+        cfg.dark = (bg.lightnessF() < 0.5);
 #endif
     } else {
         cfg.dark = (cfg.themeMode != "light");

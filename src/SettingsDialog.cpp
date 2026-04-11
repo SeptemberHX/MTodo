@@ -22,6 +22,8 @@
 #include <QFileInfo>
 #include <QDir>
 #include <QApplication>
+#include <QGuiApplication>
+#include <QPalette>
 #include "WindowBlurHelper.h"
 
 // Colors borrowed from MPaste's settings QSS (solid hex, not rgba-with-alpha).
@@ -297,7 +299,8 @@ void SettingsDialog::onAccept() {
                        QSettings::NativeFormat);
         cfg_.dark = (reg.value("AppsUseLightTheme", 0).toInt() == 0);
 #else
-        cfg_.dark = true;
+        const auto bg = QGuiApplication::palette().color(QPalette::Window);
+        cfg_.dark = (bg.lightnessF() < 0.5);
 #endif
     } else {
         cfg_.dark = (cfg_.themeMode != "light");

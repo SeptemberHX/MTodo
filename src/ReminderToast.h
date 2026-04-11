@@ -16,7 +16,8 @@ class QPushButton;
 class ReminderToast : public QWidget {
     Q_OBJECT
 public:
-    explicit ReminderToast(const TodoItem &item, QWidget *parent = nullptr);
+    explicit ReminderToast(const TodoItem &item, bool dark = true,
+                          QWidget *parent = nullptr);
 
     // Opens the toast anchored at the bottom-right of the primary screen.
     void popup();
@@ -37,6 +38,7 @@ private:
     void startDismissTimer();
 
     TodoItem item_;
+    bool dark_;
     class QTimer *dismissTimer_ = nullptr;
 };
 

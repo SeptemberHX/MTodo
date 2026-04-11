@@ -148,5 +148,6 @@ void TodoRepository::removeLocal(const QString &id) {
     LocalTodoStore::remove(id);
     // File watcher will trigger a refresh, but also update immediately.
     localItems_ = LocalTodoStore::loadForDate(viewDate_);
+    localOverdueItems_ = LocalTodoStore::loadOverdue(QDate::currentDate());
     emit dataChanged();
 }

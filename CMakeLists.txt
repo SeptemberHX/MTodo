@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 set(_VERSION_MAJOR 0)
-set(_VERSION_MINOR 3)
+set(_VERSION_MINOR 4)
 set(_VERSION_PATCH 0)
 set(VERSION "${_VERSION_MAJOR}.${_VERSION_MINOR}.${_VERSION_PATCH}")
 

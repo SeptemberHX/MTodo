@@ -18,36 +18,43 @@
 #  include <windows.h>
 #endif
 
-static const char *kToastQss = R"(
-ReminderToast { background: transparent; }
-ReminderToast QLabel { color: #E6EDF5; background: transparent; }
-ReminderToast QLabel#title { font-size: 11pt; font-weight: 700; }
-ReminderToast QLabel#meta  { color: #B8C6D9; font-size: 9pt; }
-ReminderToast QPushButton {
-    color: #E6EDF5;
-    background-color: #1C2330;
-    border: 1px solid #2F3945;
-    border-radius: 6px;
-    padding: 5px 12px;
-    min-width: 64px;
+static QString buildToastQss(bool dark) {
+    if (dark) {
+        return QStringLiteral(
+            "ReminderToast { background: transparent; }"
+            "ReminderToast QLabel { color: #E6EDF5; background: transparent; }"
+            "ReminderToast QLabel#title { font-size: 11pt; font-weight: 700; }"
+            "ReminderToast QLabel#meta  { color: #B8C6D9; font-size: 9pt; }"
+            "ReminderToast QPushButton {"
+            "  color: #E6EDF5; background-color: #1C2330;"
+            "  border: 1px solid #2F3945; border-radius: 6px;"
+            "  padding: 5px 12px; min-width: 64px; }"
+            "ReminderToast QPushButton:hover {"
+            "  background-color: #242C3B; border: 1px solid #3A4552; }"
+            "ReminderToast QPushButton#primary {"
+            "  background-color: #2D7FD3; border: 1px solid #2D7FD3; color: #FFF; }"
+            "ReminderToast QPushButton#primary:hover {"
+            "  background-color: #3A8CE0; border: 1px solid #3A8CE0; }");
+    }
+    return QStringLiteral(
+        "ReminderToast { background: transparent; }"
+        "ReminderToast QLabel { color: #1C2030; background: transparent; }"
+        "ReminderToast QLabel#title { font-size: 11pt; font-weight: 700; }"
+        "ReminderToast QLabel#meta  { color: #5A6878; font-size: 9pt; }"
+        "ReminderToast QPushButton {"
+        "  color: #1C2030; background-color: #E8ECF2;"
+        "  border: 1px solid #C8D0DC; border-radius: 6px;"
+        "  padding: 5px 12px; min-width: 64px; }"
+        "ReminderToast QPushButton:hover {"
+        "  background-color: #DCE2EA; border: 1px solid #B8C2D0; }"
+        "ReminderToast QPushButton#primary {"
+        "  background-color: #2D7FD3; border: 1px solid #2D7FD3; color: #FFF; }"
+        "ReminderToast QPushButton#primary:hover {"
+        "  background-color: #3A8CE0; border: 1px solid #3A8CE0; }");
 }
-ReminderToast QPushButton:hover {
-    background-color: #242C3B;
-    border: 1px solid #3A4552;
-}
-ReminderToast QPushButton#primary {
-    background-color: #2D7FD3;
-    border: 1px solid #2D7FD3;
-    color: #FFFFFF;
-}
-ReminderToast QPushButton#primary:hover {
-    background-color: #3A8CE0;
-    border: 1px solid #3A8CE0;
-}
-)";
 
-ReminderToast::ReminderToast(const TodoItem &item, QWidget *parent)
-    : QWidget(parent), item_(item) {
+ReminderToast::ReminderToast(const TodoItem &item, bool dark, QWidget *parent)
+    : QWidget(parent), item_(item), dark_(dark) {
     setWindowFlags(Qt::Tool | Qt::FramelessWindowHint |
                    Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus |
                    Qt::NoDropShadowWindowHint);
@@ -55,7 +62,7 @@ ReminderToast::ReminderToast(const TodoItem &item, QWidget *parent)
     setAttribute(Qt::WA_DeleteOnClose);
     setAttribute(Qt::WA_ShowWithoutActivating);
     setFont(QApplication::font());
-    setStyleSheet(QString::fromUtf8(kToastQss));
+    setStyleSheet(buildToastQss(dark_));
     resize(340, 120);
 
     dismissTimer_ = new QTimer(this);
@@ -152,14 +159,13 @@ void ReminderToast::popup() {
 
 void ReminderToast::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
-    WindowBlurHelper::enableBlurBehind(this, /*dark=*/true,
-                                       /*roundCorners=*/true);
+    WindowBlurHelper::enableBlurBehind(this, dark_, /*roundCorners=*/true);
 }
 
 void ReminderToast::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    SurfacePainter::paintPanel(p, QRectF(rect()), 8.0, /*dark=*/true, 45);
+    SurfacePainter::paintPanel(p, QRectF(rect()), 8.0, dark_, 45);
 }
 
 void ReminderToast::enterEvent(QEnterEvent *e) {
