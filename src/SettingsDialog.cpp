@@ -24,7 +24,7 @@
 #include <QStackedWidget>
 #include <QToolButton>
 #include <QVBoxLayout>
-#include <QFormLayout>
+#include <QGridLayout>
 
 #include "SurfacePainter.h"
 #include "WindowBlurHelper.h"
@@ -166,10 +166,10 @@ static QString buildSettingsQss(bool dark) {
         "SettingsDialog QToolButton#navBtn:hover:!checked{background-color:%3}"
     ).arg(dim, navS, navH);
 
-    s += QStringLiteral("SettingsDialog QFrame#navSep{background:%1}").arg(sep);
+    const QString cardBgFinal = dark ? cardBg : QStringLiteral("rgba(255,255,255,180)");
     s += QStringLiteral(
         "SettingsDialog QFrame#card{background:%1;border:1px solid %2;"
-        "border-radius:10px;padding:6px 8px}").arg(cardBg, cardBdr);
+        "border-radius:10px;padding:6px 8px}").arg(cardBgFinal, cardBdr);
 
     s += QStringLiteral(
         "SettingsDialog QLineEdit,SettingsDialog QComboBox,SettingsDialog QSpinBox{"
@@ -325,14 +325,7 @@ void SettingsDialog::buildUi() {
 
     body->addWidget(sideWidget);
 
-    // Vertical separator
-    auto *sep = new QFrame();
-    sep->setObjectName(QStringLiteral("navSep"));
-    sep->setFrameShape(QFrame::VLine);
-    sep->setFixedWidth(1);
-    body->addWidget(sep);
-
-    // Content stack
+    // Content stack (no separator — card backgrounds provide visual separation)
     contentStack_ = new QStackedWidget();
     contentStack_->addWidget(buildGeneralPage());
     contentStack_->addWidget(buildAccountPage());
@@ -372,38 +365,49 @@ void SettingsDialog::buildUi() {
 QWidget *SettingsDialog::buildGeneralPage() {
     auto *page = new QWidget();
     auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(14, 8, 14, 8);
-    layout->setSpacing(10);
+    layout->setContentsMargins(16, 10, 16, 10);
+    layout->setSpacing(12);
+
+    auto makeGrid = []() {
+        auto *g = new QGridLayout();
+        g->setContentsMargins(14, 10, 14, 10);
+        g->setHorizontalSpacing(12);
+        g->setVerticalSpacing(12);
+        g->setColumnStretch(0, 1);
+        g->setColumnStretch(1, 0);
+        return g;
+    };
 
     // Section: 外观与行为
     auto *sec1 = new QLabel(QStringLiteral("外观与行为"));
     sec1->setObjectName(QStringLiteral("section"));
     layout->addWidget(sec1);
     {
-        auto *form = new QFormLayout();
-        form->setContentsMargins(12, 8, 12, 8);
-        form->setSpacing(8);
+        auto *g = makeGrid();
 
         themeCombo_ = new QComboBox();
         themeCombo_->addItem(QStringLiteral("深色"), "dark");
         themeCombo_->addItem(QStringLiteral("浅色"), "light");
         themeCombo_->addItem(QStringLiteral("跟随系统"), "system");
-        form->addRow(QStringLiteral("主题:"), themeCombo_);
+        g->addWidget(new QLabel(QStringLiteral("主题")), 0, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        g->addWidget(themeCombo_, 0, 1, Qt::AlignRight | Qt::AlignVCenter);
 
         refreshSpin_ = new QSpinBox();
         refreshSpin_->setRange(15, 3600);
         refreshSpin_->setSuffix(QStringLiteral(" 秒"));
-        form->addRow(QStringLiteral("刷新间隔:"), refreshSpin_);
+        g->addWidget(new QLabel(QStringLiteral("刷新间隔")), 1, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        g->addWidget(refreshSpin_, 1, 1, Qt::AlignRight | Qt::AlignVCenter);
 
         retainSpin_ = new QSpinBox();
         retainSpin_->setRange(1, 30);
         retainSpin_->setSuffix(QStringLiteral(" 天"));
-        form->addRow(QStringLiteral("本地已完成保留:"), retainSpin_);
+        g->addWidget(new QLabel(QStringLiteral("本地已完成保留")), 2, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        g->addWidget(retainSpin_, 2, 1, Qt::AlignRight | Qt::AlignVCenter);
 
         autoStartCheck_ = new QCheckBox(QStringLiteral("开机自启动"));
-        form->addRow(QString(), autoStartCheck_);
+        g->addWidget(autoStartCheck_, 3, 0, 1, 2, Qt::AlignLeft | Qt::AlignVCenter);
 
-        layout->addWidget(makeCard(form));
+        layout->addWidget(makeCard(g));
     }
 
     // Section: 高级
@@ -411,15 +415,14 @@ QWidget *SettingsDialog::buildGeneralPage() {
     sec2->setObjectName(QStringLiteral("section"));
     layout->addWidget(sec2);
     {
-        auto *form = new QFormLayout();
-        form->setContentsMargins(12, 8, 12, 8);
-        form->setSpacing(8);
+        auto *g = makeGrid();
 
         deepseekKeyEdit_ = new QLineEdit();
         deepseekKeyEdit_->setEchoMode(QLineEdit::Password);
         deepseekKeyEdit_->setPlaceholderText(
             QStringLiteral("sk-... (留空禁用 AI)"));
-        form->addRow(QStringLiteral("DeepSeek Key:"), deepseekKeyEdit_);
+        g->addWidget(new QLabel(QStringLiteral("DeepSeek Key")), 0, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        g->addWidget(deepseekKeyEdit_, 0, 1);
 
         auto *pathRow = new QWidget();
         auto *pathLayout = new QHBoxLayout(pathRow);
@@ -445,9 +448,10 @@ QWidget *SettingsDialog::buildGeneralPage() {
         });
         pathLayout->addWidget(localPathEdit_, 1);
         pathLayout->addWidget(browseBtn, 0);
-        form->addRow(QStringLiteral("本地待办文件:"), pathRow);
+        g->addWidget(new QLabel(QStringLiteral("本地待办文件")), 1, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        g->addWidget(pathRow, 1, 1);
 
-        layout->addWidget(makeCard(form));
+        layout->addWidget(makeCard(g));
     }
 
     layout->addStretch();
@@ -457,17 +461,26 @@ QWidget *SettingsDialog::buildGeneralPage() {
 QWidget *SettingsDialog::buildAccountPage() {
     auto *page = new QWidget();
     auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(14, 8, 14, 8);
-    layout->setSpacing(10);
+    layout->setContentsMargins(16, 10, 16, 10);
+    layout->setSpacing(12);
 
     // Backend selector
+    auto *sec0 = new QLabel(QStringLiteral("后台"));
+    sec0->setObjectName(QStringLiteral("section"));
+    layout->addWidget(sec0);
     {
-        auto *row = new QHBoxLayout();
-        row->addWidget(new QLabel(QStringLiteral("后台类型:")));
+        auto *g = new QGridLayout();
+        g->setContentsMargins(14, 10, 14, 10);
+        g->setHorizontalSpacing(12);
+        g->setVerticalSpacing(12);
+        g->setColumnStretch(0, 1);
+        g->setColumnStretch(1, 0);
+
         backendCombo_ = new QComboBox();
         backendCombo_->addItem(QStringLiteral("KodBox"), "kodbox");
-        row->addWidget(backendCombo_, 1);
-        layout->addLayout(row);
+        g->addWidget(new QLabel(QStringLiteral("后台类型")), 0, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        g->addWidget(backendCombo_, 0, 1, Qt::AlignRight | Qt::AlignVCenter);
+        layout->addWidget(makeCard(g));
     }
 
     // KodBox card
@@ -477,22 +490,27 @@ QWidget *SettingsDialog::buildAccountPage() {
 
     backendPages_ = new QStackedWidget();
     {
-        auto *form = new QFormLayout();
-        form->setContentsMargins(12, 8, 12, 8);
-        form->setSpacing(8);
+        auto *g = new QGridLayout();
+        g->setContentsMargins(14, 10, 14, 10);
+        g->setHorizontalSpacing(12);
+        g->setVerticalSpacing(12);
+        g->setColumnStretch(0, 0);
+        g->setColumnStretch(1, 1);
 
         kbBaseUrl_ = new QLineEdit();
-        kbBaseUrl_->setPlaceholderText(
-            QStringLiteral("http://your-kodbox-host"));
+        kbBaseUrl_->setPlaceholderText(QStringLiteral("http://your-kodbox-host"));
         kbUser_ = new QLineEdit();
         kbPass_ = new QLineEdit();
         kbPass_->setEchoMode(QLineEdit::Password);
 
-        form->addRow(QStringLiteral("服务器地址:"), kbBaseUrl_);
-        form->addRow(QStringLiteral("用户名:"), kbUser_);
-        form->addRow(QStringLiteral("密码:"), kbPass_);
+        g->addWidget(new QLabel(QStringLiteral("服务器地址")), 0, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        g->addWidget(kbBaseUrl_, 0, 1);
+        g->addWidget(new QLabel(QStringLiteral("用户名")), 1, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        g->addWidget(kbUser_, 1, 1);
+        g->addWidget(new QLabel(QStringLiteral("密码")), 2, 0, Qt::AlignLeft | Qt::AlignVCenter);
+        g->addWidget(kbPass_, 2, 1);
 
-        backendPages_->addWidget(makeCard(form));
+        backendPages_->addWidget(makeCard(g));
     }
     layout->addWidget(backendPages_);
 
@@ -506,44 +524,43 @@ QWidget *SettingsDialog::buildAccountPage() {
 QWidget *SettingsDialog::buildAboutPage() {
     auto *page = new QWidget();
     auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(14, 24, 14, 14);
-    layout->setSpacing(8);
+    layout->setContentsMargins(20, 20, 20, 20);
+    layout->setSpacing(0);
 
-    auto *body = new QHBoxLayout();
-    body->setContentsMargins(8, 0, 8, 0);
-    body->setSpacing(16);
+    layout->addStretch(1);
 
     auto *logo = new QLabel();
     logo->setFixedSize(72, 72);
     logo->setPixmap(makeLogoPixmap(72));
-    body->addWidget(logo, 0, Qt::AlignTop);
+    logo->setAlignment(Qt::AlignCenter);
+    layout->addWidget(logo, 0, Qt::AlignCenter);
 
-    auto *col = new QVBoxLayout();
-    col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(4);
+    layout->addSpacing(16);
 
     auto *name = new QLabel(QStringLiteral("MTodo"));
     name->setObjectName(QStringLiteral("aboutName"));
-    col->addWidget(name);
+    name->setAlignment(Qt::AlignCenter);
+    layout->addWidget(name);
+
+    layout->addSpacing(4);
 
     auto *ver = new QLabel(QStringLiteral("版本 ")
                            + QString::fromUtf8(MTODO_VERSION));
     ver->setObjectName(QStringLiteral("aboutVer"));
-    col->addWidget(ver);
+    ver->setAlignment(Qt::AlignCenter);
+    layout->addWidget(ver);
 
-    col->addSpacing(6);
+    layout->addSpacing(20);
 
     auto *desc = new QLabel(QStringLiteral(
         "一个置顶的桌面今日待办窗口，\n"
         "对接 KodBox 项目任务，支持本地快速待办。"));
     desc->setObjectName(QStringLiteral("aboutDesc"));
     desc->setWordWrap(true);
-    col->addWidget(desc);
-    col->addStretch();
+    desc->setAlignment(Qt::AlignCenter);
+    layout->addWidget(desc);
 
-    body->addLayout(col, 1);
-    layout->addLayout(body);
-    layout->addStretch();
+    layout->addStretch(1);
     return page;
 }
 
