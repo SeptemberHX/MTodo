@@ -9,13 +9,15 @@ class QLineEdit;
 class QSpinBox;
 class QStackedWidget;
 class QCheckBox;
+class QButtonGroup;
 
-// Settings dialog for choosing backend + filling its account fields.
-// Currently supports: kodbox. Add more pages under populateBackends().
 class SettingsDialog : public QDialog {
     Q_OBJECT
 public:
-    explicit SettingsDialog(const Config &cfg, QWidget *parent = nullptr);
+    enum Page { GeneralPage = 0, AccountPage = 1, AboutPage = 2 };
+
+    explicit SettingsDialog(const Config &cfg, QWidget *parent = nullptr,
+                            int initialPage = GeneralPage);
     Config result() const { return cfg_; }
 
 protected:
@@ -26,31 +28,37 @@ protected:
     void mouseReleaseEvent(QMouseEvent *e) override;
 
 private slots:
-    void onBackendChanged(int index);
     void onAccept();
 
 private:
     void buildUi();
     void loadFromConfig();
+    QWidget *buildGeneralPage();
+    QWidget *buildAccountPage();
+    QWidget *buildAboutPage();
 
     Config cfg_;
+    int initialPage_;
 
+    QButtonGroup *navGroup_ = nullptr;
+    QStackedWidget *contentStack_ = nullptr;
+
+    // Account page
     QComboBox *backendCombo_ = nullptr;
-    QStackedWidget *pages_ = nullptr;
-
-    // KodBox page fields
+    QStackedWidget *backendPages_ = nullptr;
     QLineEdit *kbBaseUrl_ = nullptr;
     QLineEdit *kbUser_ = nullptr;
     QLineEdit *kbPass_ = nullptr;
 
-    // Common
+    // General page
     QSpinBox *refreshSpin_ = nullptr;
     QComboBox *themeCombo_ = nullptr;
+    QSpinBox *retainSpin_ = nullptr;
     QCheckBox *autoStartCheck_ = nullptr;
     QLineEdit *localPathEdit_ = nullptr;
     QLineEdit *deepseekKeyEdit_ = nullptr;
 
-    // Drag support on the title bar.
+    // Drag
     QWidget *titleBar_ = nullptr;
     bool dragging_ = false;
     QPoint dragOffset_;

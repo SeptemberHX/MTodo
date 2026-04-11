@@ -24,6 +24,9 @@ struct Config {
     // machines without any network code in this app.
     QString localTodoPath;
 
+    // How many days to keep completed local todos before auto-purging (1–30).
+    int retainDays = 30;
+
     // Optional DeepSeek API key used by the quick-add "AI" button to parse
     // free-form natural language into a structured todo. Empty = disabled.
     // Stored obfuscated at rest using the same key derivation as password.

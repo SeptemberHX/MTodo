@@ -121,6 +121,7 @@ Config Config::loadOrCreateDefault(QString *errorOut) {
         cfg.dark = (cfg.themeMode != "light");
     }
     cfg.autoStart = o.value("autoStart").toBool(false);
+    cfg.retainDays = qBound(1, o.value("retainDays").toInt(30), 30);
     cfg.localTodoPath = o.value("localTodoPath").toString();
     cfg.deepseekApiKey = deobfuscate(o.value("deepseekApiKey").toString());
     cfg.wasMinimized = o.value("wasMinimized").toBool(false);
@@ -152,6 +153,7 @@ bool Config::save(QString *errorOut) const {
         {"refreshSeconds", refreshSeconds},
         {"themeMode", themeMode},
         {"autoStart", autoStart},
+        {"retainDays", retainDays},
         {"localTodoPath", localTodoPath},
         {"deepseekApiKey", obfuscate(deepseekApiKey)},
         {"wasMinimized", wasMinimized},

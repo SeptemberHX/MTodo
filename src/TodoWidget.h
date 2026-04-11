@@ -57,6 +57,7 @@ private slots:
     void onAiParse();
 
 private:
+    void openSettingsOnPage(int page);
     void applyItems(const QList<TodoItem> &remoteItems,
                     const QList<TodoItem> &localItems);
     void populateList(QListWidget *list, const QList<TodoItem> &items);

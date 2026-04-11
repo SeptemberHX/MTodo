@@ -3,7 +3,6 @@
 #include "ITodoBackend.h"
 #include "WindowBlurHelper.h"
 #include "SettingsDialog.h"
-#include "AboutDialog.h"
 #include "LocalTodoStore.h"
 #include "TodoRepository.h"
 #include "AppIcon.h"
@@ -38,6 +37,7 @@
 #include <QPointer>
 #include <QShortcut>
 #include <QKeySequence>
+#include <QStyleHints>
 #include <QSystemTrayIcon>
 #include <QFileSystemWatcher>
 #include <QDir>
@@ -416,6 +416,17 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     // Called again from openSettings when the dark/light flag changes.
     applyTheme();
 
+    // Live-follow OS theme when themeMode == "system".
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged,
+            this, [this](Qt::ColorScheme scheme) {
+        if (cfg_.themeMode != "system") return;
+        const bool newDark = (scheme == Qt::ColorScheme::Dark);
+        if (newDark == cfg_.dark) return;
+        cfg_.dark = newDark;
+        theme_ = newDark ? Theme::dark() : Theme::light();
+        applyTheme();
+    });
+
     timer_ = new QTimer(this);
     timer_->setInterval(std::max(15, cfg_.refreshSeconds) * 1000);
     connect(timer_, &QTimer::timeout, this, &TodoWidget::refresh);
@@ -643,8 +654,7 @@ void TodoWidget::setupTray() {
     trayMenu->addAction(QStringLiteral("立即刷新"), this, &TodoWidget::refresh);
     trayMenu->addAction(QStringLiteral("设置…"), this, &TodoWidget::openSettings);
     trayMenu->addAction(QStringLiteral("关于…"), this, [this]() {
-        AboutDialog dlg(theme_.isDark, this);
-        dlg.exec();
+        openSettingsOnPage(SettingsDialog::AboutPage);
     });
     trayMenu->addSeparator();
     trayMenu->addAction(QStringLiteral("退出"), this, [this]() {
@@ -691,8 +701,7 @@ void TodoWidget::openMenu() {
     menu.addAction(QStringLiteral("立即刷新"), this, &TodoWidget::refresh);
     menu.addAction(QStringLiteral("设置…"), this, &TodoWidget::openSettings);
     menu.addAction(QStringLiteral("关于…"), this, [this]() {
-        AboutDialog dlg(theme_.isDark, this);
-        dlg.exec();
+        openSettingsOnPage(SettingsDialog::AboutPage);
     });
     menu.addSeparator();
     menu.addAction(QStringLiteral("退出"), this, [this]() {
@@ -710,7 +719,11 @@ void TodoWidget::openMenu() {
 }
 
 void TodoWidget::openSettings() {
-    SettingsDialog dlg(cfg_, this);
+    openSettingsOnPage(SettingsDialog::GeneralPage);
+}
+
+void TodoWidget::openSettingsOnPage(int page) {
+    SettingsDialog dlg(cfg_, this, page);
     if (dlg.exec() != QDialog::Accepted) return;
     const Config next = dlg.result();
     const bool autoStartChanged = next.autoStart != cfg_.autoStart;
@@ -724,6 +737,7 @@ void TodoWidget::openSettings() {
     if (autoStartChanged) {
         Config::applyAutoStart(cfg_.autoStart);
     }
+    LocalTodoStore::setRetainDays(cfg_.retainDays);
     if (localPathChanged) {
         LocalTodoStore::setOverridePath(cfg_.localTodoPath);
         if (repo_) repo_->resetFileWatcher();

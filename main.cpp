@@ -64,6 +64,7 @@ int main(int argc, char *argv[]) {
     Config cfg = Config::loadOrCreateDefault(&cfgErr);
     qApp->setStyleSheet(buildGlobalQss(cfg.dark));
     LocalTodoStore::setOverridePath(cfg.localTodoPath);
+    LocalTodoStore::setRetainDays(cfg.retainDays);
 
     auto *w = new TodoWidget(cfg, &createBackend);
 

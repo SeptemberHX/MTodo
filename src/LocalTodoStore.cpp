@@ -13,9 +13,14 @@
 namespace LocalTodoStore {
 
 static QString g_overridePath;
+static int g_retainDays = 30;
 
 void setOverridePath(const QString &path) {
     g_overridePath = path.trimmed();
+}
+
+void setRetainDays(int days) {
+    g_retainDays = qBound(1, days, 30);
 }
 
 QString defaultPath() {
@@ -32,11 +37,24 @@ static QJsonArray loadAll() {
 }
 
 static void saveAll(const QJsonArray &arr) {
+    // Purge completed items older than 30 days to keep the file small.
+    const QString cutoff =
+        QDate::currentDate().addDays(-g_retainDays).toString(Qt::ISODate);
+    QJsonArray pruned;
+    for (const auto &v : arr) {
+        const auto o = v.toObject();
+        if (o.value("done").toBool()) {
+            const QString doneAt = o.value("doneAt").toString();
+            if (!doneAt.isEmpty() && doneAt < cutoff) continue;
+        }
+        pruned.append(v);
+    }
+
     const QString path = defaultPath();
     QDir().mkpath(QFileInfo(path).absolutePath());
     QFile f(path);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
-    f.write(QJsonDocument(arr).toJson());
+    f.write(QJsonDocument(pruned).toJson());
     f.close();
 }
 
@@ -50,13 +68,16 @@ QList<TodoItem> loadForDate(const QDate &date) {
             // Undone: keep if its target date is the requested date.
             if (o.value("date").toString() != want) continue;
         } else {
-            // Done: keep only if completed on the requested date.
+            // Done: keep only if completed on the requested date and
+            // within the retention window.
             const QString doneAt = o.value("doneAt").toString();
             if (doneAt.isEmpty()) continue;
             QDate completedOn = QDateTime::fromString(doneAt, Qt::ISODate).date();
             if (!completedOn.isValid())
                 completedOn = QDate::fromString(doneAt, Qt::ISODate);
             if (completedOn != date) continue;
+            const QDate cutoff = QDate::currentDate().addDays(-g_retainDays);
+            if (completedOn < cutoff) continue;
         }
 
         TodoItem t;
