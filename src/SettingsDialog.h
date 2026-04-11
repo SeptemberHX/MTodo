@@ -22,6 +22,7 @@ public:
 
 protected:
     void showEvent(QShowEvent *e) override;
+    void reject() override;
     void paintEvent(QPaintEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;
     void mouseMoveEvent(QMouseEvent *e) override;

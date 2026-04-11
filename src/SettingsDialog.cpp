@@ -280,7 +280,7 @@ void SettingsDialog::buildUi() {
         "border-radius:11px;font-size:16px;font-weight:bold}"
         "QToolButton:hover{background-color:#C13B3B;color:white}")
         .arg(cfg_.dark ? "#E6EDF5" : "#1C2330"));
-    connect(closeBtn, &QToolButton::clicked, this, &QDialog::reject);
+    connect(closeBtn, &QToolButton::clicked, this, &SettingsDialog::onAccept);
     tb->addWidget(closeBtn);
     root->addWidget(titleBar_);
     root->addSpacing(6);
@@ -336,23 +336,6 @@ void SettingsDialog::buildUi() {
             contentStack_, &QStackedWidget::setCurrentIndex);
 
     root->addLayout(body, 1);
-    root->addSpacing(8);
-
-    // ---- Footer: OK / Cancel ----
-    auto *footer = new QHBoxLayout();
-    footer->setContentsMargins(0, 0, 4, 0);
-    footer->addStretch();
-    auto *cancelBtn = new QPushButton(QStringLiteral("取消"));
-    cancelBtn->setAutoDefault(false);
-    auto *okBtn = new QPushButton(QStringLiteral("确定"));
-    okBtn->setDefault(true);
-    footer->addWidget(cancelBtn);
-    footer->addSpacing(6);
-    footer->addWidget(okBtn);
-    root->addLayout(footer);
-
-    connect(okBtn, &QPushButton::clicked, this, &SettingsDialog::onAccept);
-    connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
 
     // Apply initial page
     if (auto *btn = navGroup_->button(initialPage_))
@@ -586,6 +569,11 @@ void SettingsDialog::loadFromConfig() {
     autoStartCheck_->setChecked(cfg_.autoStart);
     localPathEdit_->setText(cfg_.localTodoPath);
     deepseekKeyEdit_->setText(cfg_.deepseekApiKey);
+}
+
+void SettingsDialog::reject() {
+    // ESC / window close: save settings instead of discarding.
+    onAccept();
 }
 
 void SettingsDialog::onAccept() {
