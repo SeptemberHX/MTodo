@@ -102,7 +102,9 @@ void WindowBlurHelper::enableBlurBehind(QWidget *widget, bool dark, bool roundCo
         GetProcAddress(user32, "SetWindowCompositionAttribute"));
     if (!setWCA) return;
 
-    const QColor tint = dark ? QColor(30, 40, 55, 18) : QColor(231, 241, 244, 20);
+    // Light-mode tint boosted so the frosted effect is visible on light
+    // desktops — alpha 20 was nearly invisible; 55 gives a soft cool wash.
+    const QColor tint = dark ? QColor(30, 40, 55, 18) : QColor(220, 232, 245, 55);
     DWORD tintVal = accentColorFromArgb(tint);
 
     ACCENT_POLICY accent{};

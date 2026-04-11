@@ -22,6 +22,10 @@ void setOverridePath(const QString &path);
 // items sorted before finished ones.
 QList<TodoItem> loadForDate(const QDate &date);
 
+// Returns undone local todos whose target date is strictly before
+// `beforeDate` — i.e. overdue items.
+QList<TodoItem> loadOverdue(const QDate &beforeDate);
+
 // Create a new local todo for `date`. When `time` is valid the item
 // records a specific clock time (surfaces in the UI and triggers
 // reminders) — pass an invalid QTime for "no specific time".

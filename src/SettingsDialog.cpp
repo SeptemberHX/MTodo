@@ -26,101 +26,71 @@
 // Colors borrowed from MPaste's settings QSS (solid hex, not rgba-with-alpha).
 // Solid borders avoid the aliasing seams that appear at rounded-rect corners
 // when a low-alpha border is drawn onto a translucent backdrop.
-static const char *kSettingsQss = R"(
+static QString buildSettingsQss(bool dark) {
+    const QString fg      = dark ? "#E6EDF5" : "#1C2330";
+    const QString bg      = dark ? "#1C2330" : "#F0F3F7";
+    const QString border  = dark ? "#2F3945" : "#C8D2DD";
+    const QString borderH = dark ? "#3A4552" : "#90A0B0";
+    const QString titleFg = dark ? "#8FB7E2" : "#2A6CB0";
+    const QString cbBg    = dark ? "#1C2330" : "#FFFFFF";
+    const QString cbBgH   = dark ? "#222A38" : "#EAF0F6";
+    const QString btnBg   = dark ? "#1C2330" : "#F0F3F7";
+    const QString btnBgH  = dark ? "#242C3B" : "#E0E6EE";
+    const QString defBtnBg  = "#2D7FD3";
+    const QString defBtnBgH = "#3A8CE0";
+
+    return QStringLiteral(R"(
 SettingsDialog { background: transparent; }
-SettingsDialog QLabel {
-    color: #E6EDF5;
-    background: transparent;
-}
+SettingsDialog QLabel { color: %1; background: transparent; }
 SettingsDialog QGroupBox {
-    color: #E6EDF5;
-    background-color: #1C2330;
-    border: 1px solid #2F3945;
-    border-radius: 8px;
-    margin-top: 14px;
-    padding-top: 10px;
+    color: %1; background-color: %2; border: 1px solid %3;
+    border-radius: 8px; margin-top: 14px; padding-top: 10px;
 }
 SettingsDialog QGroupBox::title {
-    subcontrol-origin: margin;
-    left: 12px;
-    padding: 0 6px;
-    color: #8FB7E2;
+    subcontrol-origin: margin; left: 12px; padding: 0 6px; color: %4;
 }
-SettingsDialog QLineEdit,
-SettingsDialog QComboBox,
-SettingsDialog QSpinBox {
-    color: #E6EDF5;
-    background-color: #1C2330;
-    border: 1px solid #2F3945;
-    border-radius: 6px;
-    padding: 5px 10px;
-    selection-background-color: #2D7FD3;
-    selection-color: #FFFFFF;
+SettingsDialog QLineEdit, SettingsDialog QComboBox, SettingsDialog QSpinBox {
+    color: %1; background-color: %2; border: 1px solid %3;
+    border-radius: 6px; padding: 5px 10px;
+    selection-background-color: #2D7FD3; selection-color: #FFFFFF;
 }
-SettingsDialog QLineEdit:hover,
-SettingsDialog QComboBox:hover,
-SettingsDialog QSpinBox:hover {
-    border: 1px solid #3A4552;
-}
-SettingsDialog QLineEdit:focus,
-SettingsDialog QComboBox:focus,
-SettingsDialog QSpinBox:focus {
-    border: 1px solid #2D7FD3;
-}
-SettingsDialog QComboBox::drop-down {
-    border: none;
-    width: 18px;
-}
+SettingsDialog QLineEdit:hover, SettingsDialog QComboBox:hover,
+SettingsDialog QSpinBox:hover { border: 1px solid %5; }
+SettingsDialog QLineEdit:focus, SettingsDialog QComboBox:focus,
+SettingsDialog QSpinBox:focus { border: 1px solid #2D7FD3; }
+SettingsDialog QComboBox::drop-down { border: none; width: 18px; }
 SettingsDialog QComboBox QAbstractItemView {
-    background-color: #1C2330;
-    color: #E6EDF5;
-    border: 1px solid #2F3945;
-    selection-background-color: #2D7FD3;
-    selection-color: #FFFFFF;
-    outline: none;
-    padding: 2px;
+    background-color: %2; color: %1; border: 1px solid %3;
+    selection-background-color: #2D7FD3; selection-color: #FFFFFF;
+    outline: none; padding: 2px;
 }
-SettingsDialog QCheckBox {
-    color: #E6EDF5;
-    spacing: 8px;
-    background: transparent;
-}
+SettingsDialog QCheckBox { color: %1; spacing: 8px; background: transparent; }
 SettingsDialog QCheckBox::indicator {
-    width: 16px; height: 16px;
-    border: 1px solid #3A4552;
-    border-radius: 3px;
-    background-color: #1C2330;
+    width: 16px; height: 16px; border: 1px solid %5;
+    border-radius: 3px; background-color: %6;
 }
 SettingsDialog QCheckBox::indicator:hover {
-    border: 1px solid #4A5665;
-    background-color: #222A38;
+    border: 1px solid %5; background-color: %7;
 }
 SettingsDialog QCheckBox::indicator:checked {
-    border: 1px solid #2D7FD3;
-    background-color: #2D7FD3;
+    border: 1px solid #2D7FD3; background-color: #2D7FD3;
 }
 SettingsDialog QPushButton {
-    color: #E6EDF5;
-    background-color: #1C2330;
-    border: 1px solid #2F3945;
-    border-radius: 6px;
-    padding: 6px 18px;
-    min-width: 72px;
+    color: %1; background-color: %8; border: 1px solid %3;
+    border-radius: 6px; padding: 6px 18px; min-width: 72px;
 }
 SettingsDialog QPushButton:hover {
-    background-color: #242C3B;
-    border: 1px solid #3A4552;
+    background-color: %9; border: 1px solid %5;
 }
 SettingsDialog QPushButton:default {
-    background-color: #2D7FD3;
-    border: 1px solid #2D7FD3;
-    color: #FFFFFF;
+    background-color: %10; border: 1px solid %10; color: #FFFFFF;
 }
 SettingsDialog QPushButton:default:hover {
-    background-color: #3A8CE0;
-    border: 1px solid #3A8CE0;
+    background-color: %11; border: 1px solid %11;
 }
-)";
+)").arg(fg, bg, border, titleFg, borderH, cbBg, cbBgH, btnBg, btnBgH)
+   .arg(defBtnBg, defBtnBgH);
+}
 
 SettingsDialog::SettingsDialog(const Config &cfg, QWidget *parent)
     : QDialog(parent), cfg_(cfg) {
@@ -129,7 +99,7 @@ SettingsDialog::SettingsDialog(const Config &cfg, QWidget *parent)
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground);
     setFont(QApplication::font());
-    setStyleSheet(QString::fromUtf8(kSettingsQss));
+    setStyleSheet(buildSettingsQss(cfg.dark));
     resize(440, 400);
     buildUi();
     loadFromConfig();
@@ -167,7 +137,8 @@ void SettingsDialog::buildUi() {
         f.setBold(true);
         f.setPointSizeF(f.pointSizeF() + 0.5);
         titleLabel->setFont(f);
-        titleLabel->setStyleSheet("color: #E6EDF5; background: transparent;");
+        titleLabel->setStyleSheet(QString("color: %1; background: transparent;")
+            .arg(cfg.dark ? "#E6EDF5" : "#1C2330"));
     }
     tb->addWidget(titleLabel);
     tb->addStretch();
@@ -177,9 +148,9 @@ void SettingsDialog::buildUi() {
     closeBtn->setFocusPolicy(Qt::NoFocus);
     closeBtn->setCursor(Qt::PointingHandCursor);
     closeBtn->setFixedSize(22, 22);
-    closeBtn->setStyleSheet(
+    closeBtn->setStyleSheet(QString(
         "QToolButton {"
-        "  color: #E6EDF5;"
+        "  color: %1;"
         "  background-color: transparent;"
         "  border: none;"
         "  border-radius: 11px;"
@@ -189,7 +160,7 @@ void SettingsDialog::buildUi() {
         "QToolButton:hover {"
         "  background-color: #C13B3B;"
         "  color: white;"
-        "}");
+        "}").arg(cfg.dark ? "#E6EDF5" : "#1C2330"));
     connect(closeBtn, &QToolButton::clicked, this, &QDialog::reject);
     tb->addWidget(closeBtn);
     root->addWidget(titleBar_);

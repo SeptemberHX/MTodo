@@ -82,6 +82,32 @@ QList<TodoItem> loadForDate(const QDate &date) {
     return out;
 }
 
+QList<TodoItem> loadOverdue(const QDate &beforeDate) {
+    QList<TodoItem> out;
+    const QString cutoff = beforeDate.toString(Qt::ISODate);
+    for (const auto &v : loadAll()) {
+        const auto o = v.toObject();
+        if (o.value("done").toBool()) continue;
+        const QString dateStr = o.value("date").toString();
+        if (dateStr.isEmpty() || dateStr >= cutoff) continue;
+
+        TodoItem t;
+        t.id = o.value("id").toString();
+        t.name = o.value("name").toString();
+        t.projectName = QStringLiteral("本地");
+        t.priority = 5;
+        t.local = true;
+        t.done = false;
+        const QString startStr = o.value("startTime").toString();
+        if (!startStr.isEmpty()) {
+            t.startTime = QDateTime::fromString(startStr, Qt::ISODate);
+            t.hasSpecificTime = o.value("hasSpecificTime").toBool(true);
+        }
+        out.append(t);
+    }
+    return out;
+}
+
 void add(const QString &name, const QDate &date, const QTime &time) {
     auto arr = loadAll();
     QJsonObject o;

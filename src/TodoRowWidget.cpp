@@ -65,29 +65,50 @@ void CountBadge::paintEvent(QPaintEvent *) {
 
 // ---------- free helpers ----------
 
-QColor priorityColorFor(int priority) {
+QColor priorityColorFor(int priority, bool dark) {
+    if (dark) {
+        switch (priority) {
+            case 1:  return QColor(255, 106,  94);
+            case 2:  return QColor(255, 170,  80);
+            case 8:  return QColor(168, 186, 206);
+            case 9:  return QColor(128, 145, 163);
+            default: return QColor(240, 244, 250);
+        }
+    }
+    // Light mode: dark text, accent colors slightly deeper for contrast.
     switch (priority) {
-        case 1:  return QColor(255, 106,  94);  // very-high — red
-        case 2:  return QColor(255, 170,  80);  // high — orange
-        case 8:  return QColor(168, 186, 206);  // low — cool gray
-        case 9:  return QColor(128, 145, 163);  // very-low — dim
-        default: return QColor(240, 244, 250);  // normal — near-white
+        case 1:  return QColor(210,  50,  40);
+        case 2:  return QColor(200, 120,  20);
+        case 8:  return QColor(110, 130, 155);
+        case 9:  return QColor(140, 155, 175);
+        default: return QColor( 25,  30,  42);
     }
 }
 
 QString formatTimePart(const TodoItem &t) {
+    QString s;
+    // Prefix with the date if the item is from a different day than today
+    // so overdue items show when they were originally scheduled.
+    const QDate today = QDate::currentDate();
+    const QDate itemDate = t.startTime.isValid() ? t.startTime.date()
+                         : (t.endTime.isValid()  ? t.endTime.date()
+                                                 : QDate());
+    const bool showDate = itemDate.isValid() && itemDate != today;
+
     if (t.startTime.isValid() && t.hasSpecificTime) {
-        QString s = t.startTime.toString("HH:mm");
+        if (showDate) s = t.startTime.toString("MM/dd HH:mm");
+        else          s = t.startTime.toString("HH:mm");
         if (t.endTime.isValid() && t.endTime != t.startTime)
             s += "-" + t.endTime.toString("HH:mm");
         return s;
     }
+    if (showDate) return itemDate.toString("MM/dd");
     return QStringLiteral("全天");
 }
 
 // ---------- makeTodoRow ----------
 
-TodoRow *makeTodoRow(const TodoItem &t,
+TodoRow *makeTodoRow(const TodoItem &t, bool dark,
                      std::function<void()> onDelete) {
     auto *row = new TodoRow;
     row->setAttribute(Qt::WA_TranslucentBackground);
@@ -105,7 +126,7 @@ TodoRow *makeTodoRow(const TodoItem &t,
     cb->setContentsMargins(0, 0, 0, 0);
 
     {
-        const QColor tc = priorityColorFor(t.priority);
+        const QColor tc = priorityColorFor(t.priority, dark);
         const QString col = QString("rgb(%1,%2,%3)")
                                 .arg(tc.red()).arg(tc.green()).arg(tc.blue());
         cb->setStyleSheet(QString(
@@ -146,7 +167,8 @@ TodoRow *makeTodoRow(const TodoItem &t,
         if (t.done) tf.setStrikeOut(true);
         title->setFont(tf);
     }
-    QColor tc = t.done ? QColor(140, 152, 168) : priorityColorFor(t.priority);
+    QColor tc = t.done ? (dark ? QColor(140, 152, 168) : QColor(160, 170, 185))
+                       : priorityColorFor(t.priority, dark);
     const int titleAlpha = t.done ? 170 : 240;
     title->setStyleSheet(QString("color: rgba(%1,%2,%3,%4); background: transparent;")
                              .arg(tc.red()).arg(tc.green()).arg(tc.blue()).arg(titleAlpha));
@@ -165,9 +187,12 @@ TodoRow *makeTodoRow(const TodoItem &t,
         }
         meta->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         meta->setMinimumWidth(0);
+        const QString metaColor = dark
+            ? QString("rgba(200,212,228,%1)").arg(t.done ? 110 : 160)
+            : QString("rgba(60,75,95,%1)").arg(t.done ? 100 : 170);
         meta->setStyleSheet(QString(
-            "color: rgba(200,212,228,%1); font-size: 11px; background: transparent;")
-            .arg(t.done ? 110 : 160));
+            "color: %1; font-size: 11px; background: transparent;")
+            .arg(metaColor));
         meta->setFullText(metaText);
         col->addWidget(meta);
     }
@@ -180,9 +205,9 @@ TodoRow *makeTodoRow(const TodoItem &t,
         del->setCursor(Qt::PointingHandCursor);
         del->setToolTip(QStringLiteral("删除"));
         del->setFixedSize(16, 16);
-        del->setStyleSheet(
+        del->setStyleSheet(QString(
             "QToolButton {"
-            "  color: rgba(200,210,225,140);"
+            "  color: %1;"
             "  background: transparent;"
             "  border: none;"
             "  font-size: 15px;"
@@ -190,7 +215,8 @@ TodoRow *makeTodoRow(const TodoItem &t,
             "  padding: 0;"
             "  margin: 0;"
             "}"
-            "QToolButton:hover { color: rgba(255,110,100,235); }");
+            "QToolButton:hover { color: rgba(255,110,100,235); }")
+            .arg(dark ? "rgba(200,210,225,140)" : "rgba(80,90,105,140)"));
         QObject::connect(del, &QToolButton::clicked, row,
                          [fn = std::move(onDelete)]() { fn(); });
         h->addWidget(del, 0, Qt::AlignVCenter);

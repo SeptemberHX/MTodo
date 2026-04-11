@@ -127,9 +127,10 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         dateLabel_->setCursor(Qt::PointingHandCursor);
         dateLabel_->setToolTip(QStringLiteral("点击回到今天"));
         dateLabel_->setFixedHeight(22);
-        dateLabel_->setStyleSheet(
-            "color: rgba(230, 237, 245, 220); background: transparent;"
-            " font-size: 11px; padding: 0 1px;");
+        dateLabel_->setStyleSheet(QString(
+            "color: %1; background: transparent;"
+            " font-size: 11px; padding: 0 1px;")
+            .arg(cfg_.dark ? "rgba(230,237,245,220)" : "rgba(30,40,55,200)"));
         dateLabel_->installEventFilter(this);
         dateLabel_->setAttribute(Qt::WA_Hover);
 
@@ -167,7 +168,9 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     openKodboxButton_->setCursor(Qt::PointingHandCursor);
     openKodboxButton_->setToolTip(QStringLiteral("打开 KodBox 日历"));
     openKodboxButton_->setFixedSize(22, 22);
-    openKodboxButton_->setIcon(IconFactory::calendarIcon(14));
+    {
+        const QColor iconClr = cfg_.dark ? QColor("#E6EDF5") : QColor("#2A3342");
+        openKodboxButton_->setIcon(IconFactory::calendarIcon(14, iconClr));
     openKodboxButton_->setIconSize(QSize(14, 14));
     // Glass style inherited from the scoped TodoWidget QToolButton rule.
     connect(openKodboxButton_, &QToolButton::clicked, this, [this]() {
@@ -183,7 +186,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     minimizeButton_->setCursor(Qt::PointingHandCursor);
     minimizeButton_->setToolTip(QStringLiteral("收起"));
     minimizeButton_->setFixedSize(22, 22);
-    minimizeButton_->setIcon(IconFactory::shrinkIcon(14));
+    minimizeButton_->setIcon(IconFactory::shrinkIcon(14, iconClr));
     minimizeButton_->setIconSize(QSize(14, 14));
     // Glass style inherited from the scoped TodoWidget QToolButton rule.
     connect(minimizeButton_, &QToolButton::clicked,
@@ -196,7 +199,8 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     menuButton_->setCursor(Qt::PointingHandCursor);
     menuButton_->setToolTip(QStringLiteral("菜单"));
     menuButton_->setFixedSize(22, 22);
-    menuButton_->setIcon(IconFactory::menuIcon(14));
+    menuButton_->setIcon(IconFactory::menuIcon(14, iconClr));
+    } // end icon scope
     menuButton_->setIconSize(QSize(14, 14));
     // Glass style inherited from the scoped TodoWidget QToolButton rule.
     connect(menuButton_, &QToolButton::clicked, this, &TodoWidget::openMenu);
@@ -238,7 +242,9 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     overdueSeparator_->setFrameShape(QFrame::NoFrame);
     overdueSeparator_->setFixedHeight(1);
     overdueSeparator_->setAttribute(Qt::WA_StyledBackground, true);
-    overdueSeparator_->setStyleSheet("background-color: rgba(255, 255, 255, 35);");
+    overdueSeparator_->setStyleSheet(cfg_.dark
+        ? "background-color: rgba(255, 255, 255, 35);"
+        : "background-color: rgba(0, 0, 0, 18);");
     overdueSeparator_->setVisible(false);
     root->addWidget(overdueSeparator_);
 
@@ -259,7 +265,9 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     separator_->setFrameShape(QFrame::NoFrame);
     separator_->setFixedHeight(1);
     separator_->setAttribute(Qt::WA_StyledBackground, true);
-    separator_->setStyleSheet("background-color: rgba(255,255,255,35);");
+    separator_->setStyleSheet(cfg_.dark
+        ? "background-color: rgba(255,255,255,35);"
+        : "background-color: rgba(0,0,0,18);");
     root->addWidget(separator_);
 
     // --- local section label ---
@@ -269,10 +277,10 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         sf.setPointSizeF(sf.pointSizeF() - 1.0);
         sf.setBold(true);
         localSectionLabel_->setFont(sf);
-        localSectionLabel_->setStyleSheet(
-            "color: rgba(143, 183, 226, 220); "
-            "background: transparent; "
-            "padding: 2px 4px 0 4px;");
+        localSectionLabel_->setStyleSheet(QString(
+            "color: %1; background: transparent; padding: 2px 4px 0 4px;")
+            .arg(cfg_.dark ? "rgba(143, 183, 226, 220)"
+                      : "rgba(40, 100, 170, 200)"));
     }
     root->addWidget(localSectionLabel_);
 
@@ -299,26 +307,34 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
     quickAdd_->setClearButtonEnabled(false);
     // Frosted input: translucent fill lets the DWM acrylic blur show through,
     // opaque border keeps the rounded corners crisp (no QSS seam artifacts).
-    quickAdd_->setStyleSheet(QStringLiteral(
-        "QLineEdit {"
-        "  background-color: rgba(255, 255, 255, 22);"
-        "  border: 1px solid #3A4552;"
-        "  border-radius: 6px;"
-        "  padding: 3px 8px;"
-        "  color: #E6EDF5;"
-        "  selection-background-color: #2D7FD3;"
-        "}"
-        "QLineEdit:hover {"
-        "  background-color: rgba(255, 255, 255, 32);"
-        "  border: 1px solid #4A5665;"
-        "}"
-        "QLineEdit:focus {"
-        "  background-color: rgba(255, 255, 255, 38);"
-        "  border: 1px solid #2D7FD3;"
-        "}"));
     {
+        const bool d = cfg_.dark;
+        const QString inputBg   = d ? "rgba(255,255,255,22)" : "rgba(0,0,0,8)";
+        const QString inputBgH  = d ? "rgba(255,255,255,32)" : "rgba(0,0,0,14)";
+        const QString inputBgF  = d ? "rgba(255,255,255,38)" : "rgba(0,0,0,18)";
+        const QString inputBdr  = d ? "#3A4552" : "#C0CDD8";
+        const QString inputBdrH = d ? "#4A5665" : "#90A0B0";
+        const QString inputFg   = d ? "#E6EDF5" : "#1C2330";
+        quickAdd_->setStyleSheet(QString(
+            "QLineEdit {"
+            "  background-color: %1;"
+            "  border: 1px solid %2;"
+            "  border-radius: 6px;"
+            "  padding: 3px 8px;"
+            "  color: %3;"
+            "  selection-background-color: #2D7FD3;"
+            "}"
+            "QLineEdit:hover {"
+            "  background-color: %4;"
+            "  border: 1px solid %5;"
+            "}"
+            "QLineEdit:focus {"
+            "  background-color: %6;"
+            "  border: 1px solid #2D7FD3;"
+            "}").arg(inputBg, inputBdr, inputFg, inputBgH, inputBdrH, inputBgF));
         QPalette pal = quickAdd_->palette();
-        pal.setColor(QPalette::PlaceholderText, QColor(180, 195, 215, 140));
+        pal.setColor(QPalette::PlaceholderText,
+                     d ? QColor(180, 195, 215, 140) : QColor(100, 115, 135, 160));
         quickAdd_->setPalette(pal);
     }
     connect(quickAdd_, &QLineEdit::returnPressed, this, &TodoWidget::onQuickAdd);
@@ -418,8 +434,9 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
 
         statusLabel_ = new QLabel();
         statusLabel_->setWordWrap(false);
-        statusLabel_->setStyleSheet(
-            "color: rgba(255,255,255,140); font-size: 10px; padding: 0 2px;");
+        statusLabel_->setStyleSheet(QString(
+            "color: %1; font-size: 10px; padding: 0 2px;")
+            .arg(cfg_.dark ? "rgba(255,255,255,140)" : "rgba(0,0,0,100)"));
         bottomRow->addWidget(statusLabel_, 1, Qt::AlignVCenter);
 
         refreshBtn_ = new QToolButton();
@@ -437,46 +454,55 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         root->addLayout(bottomRow);
     }
 
-    const QString fg = cfg_.dark ? "rgba(240,244,250,230)" : "rgba(25,28,35,230)";
+    const bool dark = cfg_.dark;
+    const QString fg = dark ? "rgba(240,244,250,230)" : "rgba(25,28,35,230)";
+    const QString btnColor = dark ? "rgba(230, 237, 245, 210)" : "rgba(30, 40, 55, 200)";
+    const QString hoverBg = dark ? "rgba(255, 255, 255, 28)" : "rgba(0, 0, 0, 14)";
+    const QString pressBg = dark ? "rgba(255, 255, 255, 18)" : "rgba(0, 0, 0, 8)";
+    const QString itemHover = dark ? "rgba(255,255,255,22)" : "rgba(0,0,0,10)";
+    const QString cbBorder = dark ? "#3A4552" : "#C0CDD8";
+    const QString cbBorderHover = dark ? "#4A5665" : "#90A0B0";
+    const QString cbBg = dark ? "#1C2330" : "rgba(255,255,255,180)";
+    const QString cbBgHover = dark ? "#222A38" : "rgba(240,245,250,220)";
     // Scope selectors to TodoWidget so child dialogs (QMessageBox, SettingsDialog)
     // don't inherit the translucent-on-light palette and turn into invisible text.
     setStyleSheet(QString(
         "TodoWidget > QLabel { color: %1; background: transparent; }"
         "TodoWidget QListWidget { background: transparent; color: %1; font-size: 13px; }"
         "TodoWidget QListWidget::item { padding: 0; margin: 1px 0; border-radius: 8px; }"
-        "TodoWidget QListWidget::item:hover { background: rgba(255,255,255,22); }"
-        // --- Glass toolbar buttons (MPaste-style): invisible by default,
-        //     faint white tint on hover. Blends into the frosted backdrop.
+        "TodoWidget QListWidget::item:hover { background: %2; }"
+        // --- Glass toolbar buttons: adapt hover/press to light or dark.
         "TodoWidget QToolButton {"
         "    background: transparent;"
         "    border: none;"
         "    border-radius: 10px;"
         "    padding: 2px;"
-        "    color: rgba(230, 237, 245, 210);"
+        "    color: %3;"
         "}"
         "TodoWidget QToolButton:hover {"
-        "    background-color: rgba(255, 255, 255, 28);"
+        "    background-color: %4;"
         "}"
         "TodoWidget QToolButton:pressed {"
-        "    background-color: rgba(255, 255, 255, 18);"
+        "    background-color: %5;"
         "}"
-        // --- Checkbox indicator (unchanged) ---
+        // --- Checkbox indicator: adapts to light/dark.
         "TodoWidget QCheckBox { background: transparent; spacing: 0; padding: 0; margin: 0; }"
         "TodoWidget QCheckBox::indicator {"
         "    width: 16px; height: 16px;"
-        "    border: 1px solid #3A4552;"
+        "    border: 1px solid %6;"
         "    border-radius: 3px;"
-        "    background-color: #1C2330;"
+        "    background-color: %7;"
         "}"
         "TodoWidget QCheckBox::indicator:hover {"
-        "    border: 1px solid #4A5665;"
-        "    background-color: #222A38;"
+        "    border: 1px solid %8;"
+        "    background-color: %9;"
         "}"
+    ).arg(fg, itemHover, btnColor, hoverBg, pressBg, cbBorder, cbBg, cbBorderHover, cbBgHover) +
+    QStringLiteral(
         "TodoWidget QCheckBox::indicator:checked {"
         "    border: 1px solid #2D7FD3;"
         "    background-color: #2D7FD3;"
-        "}"
-    ).arg(fg));
+        "}"));
 
     timer_ = new QTimer(this);
     timer_->setInterval(std::max(15, cfg_.refreshSeconds) * 1000);
@@ -547,29 +573,23 @@ void TodoWidget::setupTray() {
 
     auto *trayMenu = new QMenu(this);
     trayMenu->setFont(QApplication::font());
-    trayMenu->setStyleSheet(QStringLiteral(
-        "QMenu {"
-        "  background-color: rgb(28, 34, 46);"
-        "  border: 1px solid rgba(255, 255, 255, 35);"
-        "  padding: 6px 0;"
-        "  color: #D6DEE8;"
-        "  font-size: 13px;"
-        "}"
-        "QMenu::item {"
-        "  padding: 6px 28px 6px 16px;"
-        "  border-radius: 6px;"
-        "  margin: 1px 6px;"
-        "  color: #D6DEE8;"
-        "}"
-        "QMenu::item:selected {"
-        "  background-color: rgba(255, 255, 255, 30);"
-        "  color: #FFFFFF;"
-        "}"
-        "QMenu::separator {"
-        "  height: 1px;"
-        "  background: rgba(255, 255, 255, 20);"
-        "  margin: 4px 12px;"
-        "}"));
+    {
+        const bool d = cfg_.dark;
+        const QString bg  = d ? "rgb(28,34,46)"  : "rgb(245,248,252)";
+        const QString bdr = d ? "rgba(255,255,255,35)" : "rgba(0,0,0,20)";
+        const QString fg  = d ? "#D6DEE8" : "#1C2330";
+        const QString hbg = d ? "rgba(255,255,255,30)" : "rgba(0,0,0,12)";
+        const QString hfg = d ? "#FFFFFF" : "#000000";
+        const QString sep = d ? "rgba(255,255,255,20)" : "rgba(0,0,0,15)";
+        trayMenu->setStyleSheet(QString(
+            "QMenu { background-color: %1; border: 1px solid %2;"
+            "  padding: 6px 0; color: %3; font-size: 13px; }"
+            "QMenu::item { padding: 6px 28px 6px 16px; border-radius: 6px;"
+            "  margin: 1px 6px; color: %3; }"
+            "QMenu::item:selected { background-color: %4; color: %5; }"
+            "QMenu::separator { height: 1px; background: %6; margin: 4px 12px; }"
+        ).arg(bg, bdr, fg, hbg, hfg, sep));
+    }
 #ifdef Q_OS_WIN
     QObject::connect(trayMenu, &QMenu::aboutToShow, trayMenu,
                      [trayMenu]() {
@@ -628,7 +648,7 @@ void TodoWidget::rebuildBackend() {
 
 void TodoWidget::openMenu() {
     QMenu menu(this);
-    applyFrostedMenu(&menu);
+    applyFrostedMenu(&menu, cfg_.dark);
     menu.addAction(QStringLiteral("立即刷新"), this, &TodoWidget::refresh);
     menu.addAction(QStringLiteral("设置…"), this, &TodoWidget::openSettings);
     menu.addAction(QStringLiteral("关于…"), this, [this]() {
@@ -725,10 +745,17 @@ void TodoWidget::updateDateLabel() {
     else if (diff == 1)  prefix = QStringLiteral("明天 ");
     dateLabel_->setText(prefix + viewDate_.toString("MM/dd"));
     // Subtle accent when looking at a non-today day.
+    QString dateColor;
+    if (cfg_.dark) {
+        dateColor = diff == 0 ? QStringLiteral("rgba(230,237,245,220)")
+                              : QStringLiteral("rgba(143,183,226,230)");
+    } else {
+        dateColor = diff == 0 ? QStringLiteral("rgba(30,40,55,200)")
+                              : QStringLiteral("rgba(40,100,170,210)");
+    }
     dateLabel_->setStyleSheet(QString(
         "color: %1; background: transparent; font-size: 11px; padding: 0 6px;")
-        .arg(diff == 0 ? "rgba(230, 237, 245, 220)"
-                       : "rgba(143, 183, 226, 230)"));
+        .arg(dateColor));
 }
 
 void TodoWidget::hideEvent(QHideEvent *e) {
@@ -826,7 +853,9 @@ void TodoWidget::paintPill(QPainter &p) {
         const qreal totalH = topTight.height() + lineGap + topTight.height();
         const qreal startY = textRect.center().y() - totalH / 2.0;
 
-        p.setPen(QColor(240, 244, 250, 240));
+        const QColor captionColor = cfg_.dark ? QColor(240, 244, 250, 240)
+                                              : QColor(25, 30, 42, 230);
+        p.setPen(captionColor);
         p.drawText(QPointF(
             textRect.center().x() - topTight.width() / 2.0 - topTight.left(),
             startY - topTight.top()), topText);
@@ -841,19 +870,19 @@ void TodoWidget::paintPill(QPainter &p) {
             const qreal sx = textRect.center().x() - totalW / 2.0;
             const qreal sy = botBaseY - cfm.tightBoundingRect(label).top();
 
-            p.setPen(QColor(255, 118, 100, 180));
+            p.setPen(QColor(210, 60, 45, 200));
             p.drawText(QPointF(sx, sy), label);
 
             QFont numFont = cf;
             numFont.setPointSizeF(cf.pointSizeF() + 1.0);
             p.setFont(numFont);
-            p.setPen(QColor(255, 118, 100, 255));
+            p.setPen(QColor(210, 60, 45, 255));
             p.drawText(QPointF(sx + cfm.horizontalAdvance(label), sy), num);
             p.setFont(cf);
         } else {
             const QString botText = QStringLiteral("待办");
             const QRectF botTight = cfm.tightBoundingRect(botText);
-            p.setPen(QColor(240, 244, 250, 240));
+            p.setPen(captionColor);
             p.drawText(QPointF(
                 textRect.center().x() - botTight.width() / 2.0 - botTight.left(),
                 botBaseY - botTight.top()), botText);
@@ -861,7 +890,7 @@ void TodoWidget::paintPill(QPainter &p) {
     }
 
     // Luminous edge — brighter than the big window's for dark bgs.
-    QPen edge(SurfacePainter::edgeColor(opaque, 90));
+    QPen edge(SurfacePainter::edgeColor(cfg_.dark, opaque, 90));
     edge.setWidthF(1.5);
     p.setPen(edge);
     p.setBrush(Qt::NoBrush);
@@ -894,7 +923,7 @@ void TodoWidget::paintEvent(QPaintEvent *e) {
         QPainterPath body;
         body.addRoundedRect(r, animR, animR);
         p.fillPath(body, SurfacePainter::bodyColor(cfg_.dark, opaqueFallback, 90, 232));
-        QPen edge(SurfacePainter::edgeColor(opaqueFallback, 45));
+        QPen edge(SurfacePainter::edgeColor(cfg_.dark, opaqueFallback, 45));
         edge.setWidth(1);
         p.setPen(edge);
         p.setBrush(Qt::NoBrush);
@@ -924,7 +953,7 @@ void TodoWidget::populateList(QListWidget *list, const QList<TodoItem> &items) {
             };
         }
 
-        auto *row = makeTodoRow(t, std::move(onDelete));
+        auto *row = makeTodoRow(t, cfg_.dark, std::move(onDelete));
 
         // Remote rows: double-click opens the task's page in the default
         // browser. Local rows intentionally have no double-click action.
@@ -1026,10 +1055,17 @@ void TodoWidget::applyItems(const QList<TodoItem> &remoteItems,
         }
     }
 
+    // Local overdue items stay in the local section (prepended before
+    // today's locals) rather than mixing into the remote overdue area —
+    // keeps the two data sources visually separated.
+    QList<TodoItem> mergedLocal;
+    if (repo_) mergedLocal = repo_->localOverdueItems();
+    mergedLocal.append(localItems);
+
     // Badge count: only UNFINISHED items contribute. Backend items are
     // already filtered to undone; local items may include done ones.
     int unfinishedLocal = 0;
-    for (const auto &t : localItems) if (!t.done) ++unfinishedLocal;
+    for (const auto &t : mergedLocal) if (!t.done) ++unfinishedLocal;
     count_ = inRange.size() + overdue.size() + unfinishedLocal;
 
     // --- Overdue section --------------------------------------------------
@@ -1076,15 +1112,15 @@ void TodoWidget::applyItems(const QList<TodoItem> &remoteItems,
     }
 
     // --- Local section ----------------------------------------------------
-    populateList(localList_, localItems);
+    populateList(localList_, mergedLocal);
     // Height depends on the per-row sizeHint chosen in populateList:
-    // 26 px for compact local rows, 38 px for timed (two-line) ones.
+    // 26 px for compact local rows, 38 px for timed/overdue (two-line) ones.
     int localContentH = 4;
-    for (const auto &t : localItems) {
+    for (const auto &t : mergedLocal) {
         localContentH += (t.hasSpecificTime ? 38 : 26);
     }
     const int kLocalCapPx = 28 * 5 + 4;
-    const int localRows = localItems.size();
+    const int localRows = mergedLocal.size();
     const int preferredH = localRows == 0 ? 0 : qMin(kLocalCapPx, localContentH);
     localList_->setMinimumHeight(0);
     localList_->setMaximumHeight(preferredH);

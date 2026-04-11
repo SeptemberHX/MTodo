@@ -65,16 +65,16 @@ private:
     QColor color_ = QColor(120, 128, 140, 220);
 };
 
-// Map priority 1..9 → title foreground color.
-QColor priorityColorFor(int priority);
+// Map priority 1..9 → title foreground color. `dark` selects the palette.
+QColor priorityColorFor(int priority, bool dark = true);
 
 // Render "HH:mm[-HH:mm]" or "全天" for a todo.
 QString formatTimePart(const TodoItem &t);
 
 // Build a row widget: [checkbox] [title / meta] [× delete, optional].
-// The caller wires the checkbox/title via findChild with "TodoRowCheck" /
-// "TodoRowTitle" object names and hooks the real persistence logic.
-TodoRow *makeTodoRow(const TodoItem &t,
+// `dark` controls the text palette. The caller wires the checkbox/title
+// via findChild with "TodoRowCheck" / "TodoRowTitle" object names.
+TodoRow *makeTodoRow(const TodoItem &t, bool dark = true,
                      std::function<void()> onDelete = nullptr);
 
 #endif

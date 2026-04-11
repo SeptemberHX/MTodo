@@ -76,6 +76,7 @@ void TodoRepository::resetFileWatcher() {
 
 void TodoRepository::onLocalFileChanged() {
     localItems_ = LocalTodoStore::loadForDate(viewDate_);
+    localOverdueItems_ = LocalTodoStore::loadOverdue(QDate::currentDate());
     emit dataChanged();
 }
 
@@ -85,6 +86,7 @@ void TodoRepository::refresh() {
     const QDate date = viewDate_;
     const QDate today = QDate::currentDate();
     localItems_ = LocalTodoStore::loadForDate(date);
+    localOverdueItems_ = LocalTodoStore::loadOverdue(QDate::currentDate());
 
     if (!backend_) {
         remoteItems_.clear();

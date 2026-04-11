@@ -43,9 +43,10 @@ public:
     void removeLocal(const QString &id);
 
     // Cached data — valid after dataChanged() fires.
-    const QList<TodoItem> &remoteItems()      const { return remoteItems_; }
-    const QList<TodoItem> &todayRemoteItems() const { return todayRemoteItems_; }
-    const QList<TodoItem> &localItems()       const { return localItems_; }
+    const QList<TodoItem> &remoteItems()       const { return remoteItems_; }
+    const QList<TodoItem> &todayRemoteItems()  const { return todayRemoteItems_; }
+    const QList<TodoItem> &localItems()        const { return localItems_; }
+    const QList<TodoItem> &localOverdueItems() const { return localOverdueItems_; }
 
 signals:
     void refreshStarted();
@@ -61,9 +62,10 @@ private:
     ITodoBackend *backend_ = nullptr;
     QDate viewDate_;
 
-    QList<TodoItem> remoteItems_;       // items for viewDate_
-    QList<TodoItem> todayRemoteItems_;  // items for today (reminder source)
-    QList<TodoItem> localItems_;        // local items for viewDate_
+    QList<TodoItem> remoteItems_;        // items for viewDate_
+    QList<TodoItem> todayRemoteItems_;   // items for today (reminder source)
+    QList<TodoItem> localItems_;         // local items for viewDate_
+    QList<TodoItem> localOverdueItems_;  // undone locals from past dates
 
     QFileSystemWatcher *fileWatcher_ = nullptr;
     QTimer *fileDebounce_ = nullptr;
