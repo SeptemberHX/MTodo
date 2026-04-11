@@ -16,7 +16,7 @@
 #include "WindowBlurHelper.h"
 
 #ifndef MTODO_VERSION
-#  define MTODO_VERSION "0.1.0"
+#  define MTODO_VERSION "0.4.0"
 #endif
 
 static QString buildAboutQss(bool dark) {
