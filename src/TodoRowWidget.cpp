@@ -126,7 +126,7 @@ TodoRow *makeTodoRow(const TodoItem &t, bool dark,
     row->setObjectName("TodoRow");
 
     auto *h = new QHBoxLayout(row);
-    h->setContentsMargins(4, t.local ? 2 : 4, 10, t.local ? 2 : 4);
+    h->setContentsMargins(4, 4, 10, 4);
     h->setSpacing(7);
 
     auto *cb = new QCheckBox();
@@ -159,8 +159,7 @@ TodoRow *makeTodoRow(const TodoItem &t, bool dark,
         ).arg(col).arg(tc.red()).arg(tc.green()).arg(tc.blue()));
     }
 
-    h->addWidget(cb, 0,
-                 (t.local ? Qt::AlignVCenter : Qt::AlignTop) | Qt::AlignHCenter);
+    h->addWidget(cb, 0, Qt::AlignTop | Qt::AlignHCenter);
 
     auto *col = new QVBoxLayout;
     col->setContentsMargins(0, 0, 0, 0);
