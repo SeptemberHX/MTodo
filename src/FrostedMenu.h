@@ -9,7 +9,7 @@
 inline void applyFrostedMenu(QMenu *menu, bool dark = true) {
     if (!menu) return;
     const bool opaque = WindowBlurHelper::useOpaqueFallback();
-    if (!opaque && dark) {
+    if (!opaque) {
         menu->setAttribute(Qt::WA_TranslucentBackground);
         menu->setWindowFlags(menu->windowFlags() | Qt::FramelessWindowHint |
                              Qt::NoDropShadowWindowHint);
@@ -41,9 +41,9 @@ inline void applyFrostedMenu(QMenu *menu, bool dark = true) {
         "QMenu::separator { height: 1px; background: %6; margin: 4px 12px; }"
     ).arg(bg, border, fg, hoverBg, hoverFg, sep));
 
-    if (!opaque && dark) {
-        QObject::connect(menu, &QMenu::aboutToShow, menu, [menu]() {
-            WindowBlurHelper::enableBlurBehind(menu, true);
+    if (!opaque) {
+        QObject::connect(menu, &QMenu::aboutToShow, menu, [menu, dark]() {
+            WindowBlurHelper::enableBlurBehind(menu, dark);
         });
     }
 }

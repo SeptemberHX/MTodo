@@ -6,7 +6,7 @@
 class AboutDialog : public QDialog {
     Q_OBJECT
 public:
-    explicit AboutDialog(QWidget *parent = nullptr);
+    explicit AboutDialog(bool dark = true, QWidget *parent = nullptr);
 
 protected:
     void showEvent(QShowEvent *e) override;
@@ -18,6 +18,7 @@ protected:
 private:
     void buildUi();
 
+    bool dark_ = true;
     QWidget *titleBar_ = nullptr;
     bool dragging_ = false;
     QPoint dragOffset_;

@@ -18,6 +18,7 @@
 #include <QToolButton>
 #include <QPushButton>
 #include <QFileDialog>
+#include <QSettings>
 #include <QFileInfo>
 #include <QDir>
 #include <QApplication>
@@ -99,7 +100,7 @@ SettingsDialog::SettingsDialog(const Config &cfg, QWidget *parent)
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground);
     setFont(QApplication::font());
-    setStyleSheet(buildSettingsQss(cfg.dark));
+    setStyleSheet(buildSettingsQss(cfg_.dark));
     resize(440, 400);
     buildUi();
     loadFromConfig();
@@ -107,13 +108,13 @@ SettingsDialog::SettingsDialog(const Config &cfg, QWidget *parent)
 
 void SettingsDialog::showEvent(QShowEvent *e) {
     QDialog::showEvent(e);
-    WindowBlurHelper::enableBlurBehind(this, true);
+    WindowBlurHelper::enableBlurBehind(this, cfg_.dark);
 }
 
 void SettingsDialog::paintEvent(QPaintEvent *e) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    SurfacePainter::paintPanel(p, QRectF(rect()), 12.0, /*dark=*/true, 45);
+    SurfacePainter::paintPanel(p, QRectF(rect()), 12.0, cfg_.dark, 45);
     QDialog::paintEvent(e);
 }
 
@@ -138,7 +139,7 @@ void SettingsDialog::buildUi() {
         f.setPointSizeF(f.pointSizeF() + 0.5);
         titleLabel->setFont(f);
         titleLabel->setStyleSheet(QString("color: %1; background: transparent;")
-            .arg(cfg.dark ? "#E6EDF5" : "#1C2330"));
+            .arg(cfg_.dark ? "#E6EDF5" : "#1C2330"));
     }
     tb->addWidget(titleLabel);
     tb->addStretch();
@@ -160,7 +161,7 @@ void SettingsDialog::buildUi() {
         "QToolButton:hover {"
         "  background-color: #C13B3B;"
         "  color: white;"
-        "}").arg(cfg.dark ? "#E6EDF5" : "#1C2330"));
+        "}").arg(cfg_.dark ? "#E6EDF5" : "#1C2330"));
     connect(closeBtn, &QToolButton::clicked, this, &QDialog::reject);
     tb->addWidget(closeBtn);
     root->addWidget(titleBar_);
@@ -196,8 +197,11 @@ void SettingsDialog::buildUi() {
     refreshSpin_->setRange(15, 3600);
     refreshSpin_->setSuffix(QStringLiteral(" 秒"));
     cf->addRow(QStringLiteral("刷新间隔:"), refreshSpin_);
-    darkCheck_ = new QCheckBox(QStringLiteral("深色主题"));
-    cf->addRow(QString(), darkCheck_);
+    themeCombo_ = new QComboBox();
+    themeCombo_->addItem(QStringLiteral("深色"), "dark");
+    themeCombo_->addItem(QStringLiteral("浅色"), "light");
+    themeCombo_->addItem(QStringLiteral("跟随系统"), "system");
+    cf->addRow(QStringLiteral("主题:"), themeCombo_);
     autoStartCheck_ = new QCheckBox(QStringLiteral("开机自启动"));
     cf->addRow(QString(), autoStartCheck_);
 
@@ -262,7 +266,11 @@ void SettingsDialog::loadFromConfig() {
     kbPass_->setText(cfg_.password);
 
     refreshSpin_->setValue(cfg_.refreshSeconds);
-    darkCheck_->setChecked(cfg_.dark);
+    {
+        int idx = themeCombo_->findData(cfg_.themeMode);
+        if (idx < 0) idx = 0;
+        themeCombo_->setCurrentIndex(idx);
+    }
     autoStartCheck_->setChecked(cfg_.autoStart);
     localPathEdit_->setText(cfg_.localTodoPath);
     deepseekKeyEdit_->setText(cfg_.deepseekApiKey);
@@ -280,7 +288,20 @@ void SettingsDialog::onAccept() {
         cfg_.password = kbPass_->text();
     }
     cfg_.refreshSeconds = refreshSpin_->value();
-    cfg_.dark = darkCheck_->isChecked();
+    cfg_.themeMode = themeCombo_->currentData().toString();
+    // Resolve immediately so the caller sees the new dark flag.
+    if (cfg_.themeMode == "system") {
+#ifdef Q_OS_WIN
+        QSettings reg("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\"
+                       "CurrentVersion\\Themes\\Personalize",
+                       QSettings::NativeFormat);
+        cfg_.dark = (reg.value("AppsUseLightTheme", 0).toInt() == 0);
+#else
+        cfg_.dark = true;
+#endif
+    } else {
+        cfg_.dark = (cfg_.themeMode != "light");
+    }
     cfg_.autoStart = autoStartCheck_->isChecked();
     cfg_.localTodoPath = localPathEdit_->text().trimmed();
     cfg_.deepseekApiKey = deepseekKeyEdit_->text().trimmed();

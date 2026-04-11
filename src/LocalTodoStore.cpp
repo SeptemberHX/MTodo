@@ -102,6 +102,11 @@ QList<TodoItem> loadOverdue(const QDate &beforeDate) {
         if (!startStr.isEmpty()) {
             t.startTime = QDateTime::fromString(startStr, Qt::ISODate);
             t.hasSpecificTime = o.value("hasSpecificTime").toBool(true);
+        } else {
+            // Untimed item: set startTime to midnight of the target date
+            // so the row widget can detect it as overdue via date comparison.
+            const QDate d = QDate::fromString(dateStr, Qt::ISODate);
+            if (d.isValid()) t.startTime = QDateTime(d, QTime(0, 0));
         }
         out.append(t);
     }

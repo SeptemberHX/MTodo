@@ -67,6 +67,7 @@ set(MTODO_SOURCES
         src/QuickAddService.cpp
         src/TodoRepository.h
         src/TodoRepository.cpp
+        src/Theme.h
 )
 
 add_executable(MTodo ${MTODO_SOURCES})

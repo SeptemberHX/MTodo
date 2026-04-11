@@ -86,18 +86,29 @@ QColor priorityColorFor(int priority, bool dark) {
 }
 
 QString formatTimePart(const TodoItem &t) {
-    QString s;
-    // Prefix with the date if the item is from a different day than today
-    // so overdue items show when they were originally scheduled.
     const QDate today = QDate::currentDate();
-    const QDate itemDate = t.startTime.isValid() ? t.startTime.date()
-                         : (t.endTime.isValid()  ? t.endTime.date()
-                                                 : QDate());
+    const QDate startD = t.startTime.isValid() ? t.startTime.date() : QDate();
+    const QDate endD   = t.endTime.isValid()   ? t.endTime.date()   : QDate();
+
+    // Multi-day task: show full start–end range.
+    if (startD.isValid() && endD.isValid() && startD != endD) {
+        if (t.hasSpecificTime) {
+            return t.startTime.toString("MM/dd HH:mm") +
+                   QStringLiteral(" - ") +
+                   t.endTime.toString("MM/dd HH:mm");
+        }
+        return startD.toString("MM/dd") +
+               QStringLiteral(" - ") +
+               endD.toString("MM/dd");
+    }
+
+    // Single-day task: prefix date if not today.
+    const QDate itemDate = startD.isValid() ? startD : endD;
     const bool showDate = itemDate.isValid() && itemDate != today;
 
     if (t.startTime.isValid() && t.hasSpecificTime) {
-        if (showDate) s = t.startTime.toString("MM/dd HH:mm");
-        else          s = t.startTime.toString("HH:mm");
+        QString s = showDate ? t.startTime.toString("MM/dd HH:mm")
+                             : t.startTime.toString("HH:mm");
         if (t.endTime.isValid() && t.endTime != t.startTime)
             s += "-" + t.endTime.toString("HH:mm");
         return s;
@@ -175,21 +186,38 @@ TodoRow *makeTodoRow(const TodoItem &t, bool dark,
     title->setFullText(t.name);
 
     col->addWidget(title);
-    // Remote items always show a time/project meta line. Local items only
-    // get one when the quick-add parser extracted a specific clock time.
-    const bool showMeta = !t.local || t.hasSpecificTime;
+    // Overdue = the task's END (deadline) has passed. Multi-day tasks
+    // spanning into today are still active, not overdue.
+    const QDate overdueDate = t.endTime.isValid() ? t.endTime.date()
+                            : (t.startTime.isValid() ? t.startTime.date()
+                                                     : QDate());
+    const bool isOverdue = !t.done && overdueDate.isValid()
+                           && overdueDate < QDate::currentDate();
+    // Show meta for: remote items (always), timed locals, or overdue items.
+    const bool showMeta = !t.local || t.hasSpecificTime || isOverdue;
     if (showMeta) {
         auto *meta = new ElideLabel();
         meta->setAttribute(Qt::WA_TranslucentBackground);
         QString metaText = formatTimePart(t);
-        if (!t.local && !t.projectName.isEmpty()) {
+        if (isOverdue) {
+            metaText = QStringLiteral("逾期  ·  ") + metaText;
+        } else if (!t.local && !t.projectName.isEmpty()) {
             metaText += "  ·  " + t.projectName;
         }
         meta->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         meta->setMinimumWidth(0);
-        const QString metaColor = dark
-            ? QString("rgba(200,212,228,%1)").arg(t.done ? 110 : 160)
-            : QString("rgba(60,75,95,%1)").arg(t.done ? 100 : 170);
+        QString metaColor;
+        if (isOverdue) {
+            // Red + bold for overdue emphasis — applies to both remote and local.
+            metaColor = dark ? "rgba(255,118,100,220)" : "rgba(210,50,40,210)";
+            QFont mf = meta->font();
+            mf.setBold(true);
+            meta->setFont(mf);
+        } else {
+            metaColor = dark
+                ? QString("rgba(200,212,228,%1)").arg(t.done ? 110 : 160)
+                : QString("rgba(60,75,95,%1)").arg(t.done ? 100 : 170);
+        }
         meta->setStyleSheet(QString(
             "color: %1; font-size: 11px; background: transparent;")
             .arg(metaColor));
@@ -203,7 +231,6 @@ TodoRow *makeTodoRow(const TodoItem &t, bool dark,
         del->setText(QStringLiteral("×"));
         del->setFocusPolicy(Qt::NoFocus);
         del->setCursor(Qt::PointingHandCursor);
-        del->setToolTip(QStringLiteral("删除"));
         del->setFixedSize(16, 16);
         del->setStyleSheet(QString(
             "QToolButton {"

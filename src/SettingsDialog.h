@@ -45,7 +45,7 @@ private:
 
     // Common
     QSpinBox *refreshSpin_ = nullptr;
-    QCheckBox *darkCheck_ = nullptr;
+    QComboBox *themeCombo_ = nullptr;
     QCheckBox *autoStartCheck_ = nullptr;
     QLineEdit *localPathEdit_ = nullptr;
     QLineEdit *deepseekKeyEdit_ = nullptr;

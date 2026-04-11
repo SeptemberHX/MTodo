@@ -75,7 +75,7 @@ Config Config::loadOrCreateDefault(QString *errorOut) {
             {"username", ""},
             {"password", ""},
             {"refreshSeconds", 300},
-            {"dark", true}
+            {"themeMode", "dark"}
         };
         if (f.open(QIODevice::WriteOnly)) {
             f.write(QJsonDocument(obj).toJson());
@@ -100,7 +100,22 @@ Config Config::loadOrCreateDefault(QString *errorOut) {
     cfg.username = o.value("username").toString();
     cfg.password = deobfuscate(o.value("password").toString());
     cfg.refreshSeconds = o.value("refreshSeconds").toInt(300);
-    cfg.dark = o.value("dark").toBool(true);
+    cfg.themeMode = o.value("themeMode").toString(
+        o.value("dark").toBool(true) ? "dark" : "light");
+    // Resolve to bool.
+    if (cfg.themeMode == "system") {
+#ifdef Q_OS_WIN
+        // Windows 10+: read the AppsUseLightTheme registry key.
+        QSettings reg("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\"
+                       "CurrentVersion\\Themes\\Personalize",
+                       QSettings::NativeFormat);
+        cfg.dark = (reg.value("AppsUseLightTheme", 0).toInt() == 0);
+#else
+        cfg.dark = true; // default dark on Linux / unknown
+#endif
+    } else {
+        cfg.dark = (cfg.themeMode != "light");
+    }
     cfg.autoStart = o.value("autoStart").toBool(false);
     cfg.localTodoPath = o.value("localTodoPath").toString();
     cfg.deepseekApiKey = deobfuscate(o.value("deepseekApiKey").toString());
@@ -131,7 +146,7 @@ bool Config::save(QString *errorOut) const {
         {"username", username},
         {"password", obfuscate(password)},
         {"refreshSeconds", refreshSeconds},
-        {"dark", dark},
+        {"themeMode", themeMode},
         {"autoStart", autoStart},
         {"localTodoPath", localTodoPath},
         {"deepseekApiKey", obfuscate(deepseekApiKey)},

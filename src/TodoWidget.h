@@ -12,6 +12,7 @@
 #include "TodoItem.h"
 #include "Config.h"
 #include "FramelessController.h"
+#include "Theme.h"
 
 class QLabel;
 class QListWidget;
@@ -64,6 +65,7 @@ private:
     void saveWindowState();
     void updateDateLabel();
     void setupTray();
+    void applyTheme();
     void paintPill(QPainter &p);
     QColor badgeColor() const;
 
@@ -71,6 +73,7 @@ private:
     QDate viewDate_;
 
     Config cfg_;
+    Theme theme_;
     BackendFactory factory_;
     ITodoBackend *backend_ = nullptr;
     FramelessController *frameless_ = nullptr;
@@ -84,9 +87,6 @@ private:
     QLabel *dateLabel_ = nullptr;
     QToolButton *prevDayBtn_ = nullptr;
     QToolButton *nextDayBtn_ = nullptr;
-    QLabel *overdueLabel_ = nullptr;
-    QListWidget *overdueList_ = nullptr;
-    QFrame *overdueSeparator_ = nullptr;
     QListWidget *list_;
     QListWidget *localList_;
     QLabel *localSectionLabel_;

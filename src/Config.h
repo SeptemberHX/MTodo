@@ -10,6 +10,9 @@ struct Config {
     QString username;
     QString password;
     int refreshSeconds = 300;
+    // "dark", "light", or "system" (follow OS theme).
+    QString themeMode = "dark";
+    // Resolved from themeMode at load time. True if dark is active.
     bool dark = true;
 
     // Auto-launch at Windows startup (registry Run entry).
