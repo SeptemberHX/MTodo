@@ -18,9 +18,16 @@ QString defaultPath();
 // folder). Empty string restores the default ~/.mtodo/local.json.
 void setOverridePath(const QString &path);
 
+// How many days to keep completed items (default 30). Set from Config.
+void setRetainDays(int days);
+
 // Returns all local todos (done and undone) for `date`, with unfinished
 // items sorted before finished ones.
 QList<TodoItem> loadForDate(const QDate &date);
+
+// Returns undone local todos whose target date is strictly before
+// `beforeDate` — i.e. overdue items.
+QList<TodoItem> loadOverdue(const QDate &beforeDate);
 
 // Create a new local todo for `date`. When `time` is valid the item
 // records a specific clock time (surfaces in the UI and triggers

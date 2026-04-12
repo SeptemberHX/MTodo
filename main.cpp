@@ -18,51 +18,23 @@ static ITodoBackend *createBackend(const Config &cfg) {
     return nullptr;
 }
 
-static const char *kGlobalDarkQss = R"(
-/* ---- QScrollBar dark glass ---- */
-QScrollBar:vertical {
-    background: transparent;
-    width: 10px;
-    margin: 4px 2px 4px 0;
+// Generates the app-wide QSS for scrollbars. Called at startup
+// and again from TodoWidget::applyTheme() when the user toggles dark/light.
+static QString buildGlobalQss(bool dark) {
+    const QString handleBg  = dark ? "rgba(255,255,255,55)" : "rgba(0,0,0,40)";
+    const QString handleHov = dark ? "rgba(255,255,255,95)" : "rgba(0,0,0,70)";
+    return QStringLiteral(
+        "QScrollBar:vertical { background: transparent; width: 10px; margin: 4px 2px 4px 0; }"
+        "QScrollBar::handle:vertical { background: %1; min-height: 24px; border-radius: 4px; }"
+        "QScrollBar::handle:vertical:hover { background: %2; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; background: transparent; }"
+        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }"
+        "QScrollBar:horizontal { background: transparent; height: 10px; margin: 0 4px 2px 4px; }"
+        "QScrollBar::handle:horizontal { background: %1; min-width: 24px; border-radius: 4px; }"
+        "QScrollBar::handle:horizontal:hover { background: %2; }"
+        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; background: transparent; }"
+    ).arg(handleBg, handleHov);
 }
-QScrollBar::handle:vertical {
-    background: rgba(255, 255, 255, 55);
-    min-height: 24px;
-    border-radius: 4px;
-}
-QScrollBar::handle:vertical:hover {
-    background: rgba(255, 255, 255, 95);
-}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
-    height: 0; background: transparent;
-}
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
-    background: transparent;
-}
-QScrollBar:horizontal {
-    background: transparent;
-    height: 10px;
-    margin: 0 4px 2px 4px;
-}
-QScrollBar::handle:horizontal {
-    background: rgba(255, 255, 255, 55);
-    min-width: 24px;
-    border-radius: 4px;
-}
-QScrollBar::handle:horizontal:hover {
-    background: rgba(255, 255, 255, 95);
-}
-QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
-    width: 0; background: transparent;
-}
-
-QToolTip {
-    color: rgba(240, 244, 250, 235);
-    background-color: rgba(32, 38, 50, 240);
-    border: 1px solid rgba(255, 255, 255, 35);
-    padding: 4px 8px;
-}
-)";
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
@@ -88,11 +60,11 @@ int main(int argc, char *argv[]) {
         QApplication::setFont(uiFont);
     }
 
-    qApp->setStyleSheet(QString::fromUtf8(kGlobalDarkQss));
-
     QString cfgErr;
     Config cfg = Config::loadOrCreateDefault(&cfgErr);
+    qApp->setStyleSheet(buildGlobalQss(cfg.dark));
     LocalTodoStore::setOverridePath(cfg.localTodoPath);
+    LocalTodoStore::setRetainDays(cfg.retainDays);
 
     auto *w = new TodoWidget(cfg, &createBackend);
 

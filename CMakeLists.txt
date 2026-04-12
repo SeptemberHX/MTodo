@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 set(_VERSION_MAJOR 0)
-set(_VERSION_MINOR 2)
+set(_VERSION_MINOR 4)
 set(_VERSION_PATCH 0)
 set(VERSION "${_VERSION_MAJOR}.${_VERSION_MINOR}.${_VERSION_PATCH}")
 
@@ -58,6 +58,16 @@ set(MTODO_SOURCES
         src/QuickAddParser.cpp
         src/DeepSeekClient.h
         src/DeepSeekClient.cpp
+        src/FramelessController.h
+        src/FramelessController.cpp
+        src/SurfacePainter.h
+        src/ReminderService.h
+        src/ReminderService.cpp
+        src/QuickAddService.h
+        src/QuickAddService.cpp
+        src/TodoRepository.h
+        src/TodoRepository.cpp
+        src/Theme.h
 )
 
 add_executable(MTodo ${MTODO_SOURCES})

@@ -5,7 +5,7 @@
 #include <QLabel>
 #include <QToolButton>
 #include <QPainter>
-#include <QPainterPath>
+#include "SurfacePainter.h"
 #include <QPixmap>
 #include <QMouseEvent>
 #include <QShowEvent>
@@ -16,37 +16,40 @@
 #include "WindowBlurHelper.h"
 
 #ifndef MTODO_VERSION
-#  define MTODO_VERSION "0.1.0"
+#  define MTODO_VERSION "0.4.0"
 #endif
 
-static const char *kAboutQss = R"(
-AboutDialog { background: transparent; }
-AboutDialog QLabel { color: #E6EDF5; background: transparent; }
-AboutDialog QLabel#name { font-size: 18pt; font-weight: 700; }
-AboutDialog QLabel#version { color: #8FB7E2; }
-AboutDialog QLabel#desc { color: #C8D2E0; }
-AboutDialog QLabel a { color: #7FB3E8; }
-AboutDialog QPushButton {
-    color: #E6EDF5;
-    background-color: #1C2330;
-    border: 1px solid #2F3945;
-    border-radius: 6px;
-    padding: 6px 18px;
-    min-width: 72px;
+static QString buildAboutQss(bool dark) {
+    const QString fg  = dark ? "#E6EDF5" : "#1C2330";
+    const QString sub = dark ? "#8FB7E2" : "#2A6CB0";
+    const QString desc = dark ? "#C8D2E0" : "#3A4858";
+    const QString bg  = dark ? "#1C2330" : "#F0F3F7";
+    const QString bdr = dark ? "#2F3945" : "#C8D2DD";
+    const QString bdrH = dark ? "#3A4552" : "#90A0B0";
+    const QString bgH = dark ? "#242C3B" : "#E0E6EE";
+    return QStringLiteral(
+        "AboutDialog { background: transparent; }"
+        "AboutDialog QLabel { color: %1; background: transparent; }"
+        "AboutDialog QLabel#name { font-size: 18pt; font-weight: 700; }"
+        "AboutDialog QLabel#version { color: %2; }"
+        "AboutDialog QLabel#desc { color: %3; }"
+        "AboutDialog QLabel a { color: #7FB3E8; }"
+        "AboutDialog QPushButton {"
+        "  color: %1; background-color: %4; border: 1px solid %5;"
+        "  border-radius: 6px; padding: 6px 18px; min-width: 72px; }"
+        "AboutDialog QPushButton:hover {"
+        "  background-color: %6; border: 1px solid %7; }"
+    ).arg(fg, sub, desc, bg, bdr, bgH, bdrH);
 }
-AboutDialog QPushButton:hover {
-    background-color: #242C3B;
-    border: 1px solid #3A4552;
-}
-)";
 
-AboutDialog::AboutDialog(QWidget *parent) : QDialog(parent) {
+AboutDialog::AboutDialog(bool dark, QWidget *parent)
+    : QDialog(parent), dark_(dark) {
     setWindowTitle(QStringLiteral("关于 MTodo"));
     setModal(true);
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground);
     setFont(QApplication::font());
-    setStyleSheet(QString::fromUtf8(kAboutQss));
+    setStyleSheet(buildAboutQss(dark));
     resize(380, 260);
     buildUi();
 }
@@ -96,13 +99,14 @@ void AboutDialog::buildUi() {
     closeBtn->setFocusPolicy(Qt::NoFocus);
     closeBtn->setCursor(Qt::PointingHandCursor);
     closeBtn->setFixedSize(22, 22);
-    closeBtn->setStyleSheet(
+    closeBtn->setStyleSheet(QString(
         "QToolButton {"
-        "  color: #E6EDF5; background-color: transparent;"
+        "  color: %1; background-color: transparent;"
         "  border: none; border-radius: 11px;"
         "  font-size: 16px; font-weight: bold;"
         "}"
-        "QToolButton:hover { background-color: #C13B3B; color: white; }");
+        "QToolButton:hover { background-color: #C13B3B; color: white; }")
+        .arg(dark_ ? "#E6EDF5" : "#1C2330"));
     connect(closeBtn, &QToolButton::clicked, this, &QDialog::accept);
     tb->addWidget(closeBtn);
     root->addWidget(titleBar_);
@@ -144,24 +148,13 @@ void AboutDialog::buildUi() {
 
 void AboutDialog::showEvent(QShowEvent *e) {
     QDialog::showEvent(e);
-    WindowBlurHelper::enableBlurBehind(this, true);
+    WindowBlurHelper::enableBlurBehind(this, dark_);
 }
 
 void AboutDialog::paintEvent(QPaintEvent *e) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
-    p.setCompositionMode(QPainter::CompositionMode_Clear);
-    p.fillRect(rect(), Qt::transparent);
-    p.setCompositionMode(QPainter::CompositionMode_SourceOver);
-
-    const qreal radius = 12.0;
-    QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    QPainterPath body;
-    body.addRoundedRect(r, radius, radius);
-    p.fillPath(body, QColor(18, 24, 36, 45));
-    p.setPen(QColor(255, 255, 255, 45));
-    p.setBrush(Qt::NoBrush);
-    p.drawPath(body);
+    SurfacePainter::paintPanel(p, QRectF(rect()), 12.0, dark_, 45);
     QDialog::paintEvent(e);
 }
 

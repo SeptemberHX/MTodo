@@ -10,6 +10,9 @@ struct Config {
     QString username;
     QString password;
     int refreshSeconds = 300;
+    // "dark", "light", or "system" (follow OS theme).
+    QString themeMode = "dark";
+    // Resolved from themeMode at load time. True if dark is active.
     bool dark = true;
 
     // Auto-launch at Windows startup (registry Run entry).
@@ -20,6 +23,9 @@ struct Config {
     // (OneDrive / Dropbox / Syncthing / etc.) to share quick todos across
     // machines without any network code in this app.
     QString localTodoPath;
+
+    // How many days to keep completed local todos before auto-purging (1–30).
+    int retainDays = 30;
 
     // Optional DeepSeek API key used by the quick-add "AI" button to parse
     // free-form natural language into a structured todo. Empty = disabled.

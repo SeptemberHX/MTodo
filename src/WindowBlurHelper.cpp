@@ -1,5 +1,7 @@
 #include "WindowBlurHelper.h"
 
+#include <QFile>
+
 #ifdef Q_OS_WIN
 #include <dwmapi.h>
 #include <windows.h>
@@ -100,7 +102,9 @@ void WindowBlurHelper::enableBlurBehind(QWidget *widget, bool dark, bool roundCo
         GetProcAddress(user32, "SetWindowCompositionAttribute"));
     if (!setWCA) return;
 
-    const QColor tint = dark ? QColor(30, 40, 55, 18) : QColor(231, 241, 244, 20);
+    // Light-mode tint boosted so the frosted effect is visible on light
+    // desktops — alpha 20 was nearly invisible; 55 gives a soft cool wash.
+    const QColor tint = dark ? QColor(30, 40, 55, 18) : QColor(220, 232, 245, 55);
     DWORD tintVal = accentColorFromArgb(tint);
 
     ACCENT_POLICY accent{};
@@ -116,5 +120,26 @@ void WindowBlurHelper::enableBlurBehind(QWidget *widget, bool dark, bool roundCo
 #else
     Q_UNUSED(widget);
     Q_UNUSED(dark);
+    Q_UNUSED(roundCorners);
+#endif
+}
+
+bool WindowBlurHelper::useOpaqueFallback() {
+#ifdef Q_OS_WIN
+    return false;
+#elif defined(Q_OS_LINUX)
+    static const bool isUbuntu = []() {
+        QFile f(QStringLiteral("/etc/os-release"));
+        if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return false;
+        const QByteArray text = f.readAll().toLower();
+        return text.contains("\nid=ubuntu\n") ||
+               text.startsWith("id=ubuntu\n") ||
+               text.contains("\nid_like=ubuntu\n") ||
+               text.contains("\nid_like=\"ubuntu\"") ||
+               text.contains(" ubuntu ");
+    }();
+    return isUbuntu;
+#else
+    return false;
 #endif
 }
