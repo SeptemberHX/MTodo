@@ -119,6 +119,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         { QFont cf = prevDayBtn_->font(); cf.setPixelSize(11); prevDayBtn_->setFont(cf); }
         connect(prevDayBtn_, &QToolButton::clicked, this, [this]() {
             viewDate_ = viewDate_.addDays(-1);
+            followingToday_ = false;
             updateDateLabel();
             refresh();
         });
@@ -142,6 +143,7 @@ TodoWidget::TodoWidget(Config cfg, BackendFactory factory, QWidget *parent)
         { QFont cf = nextDayBtn_->font(); cf.setPixelSize(11); nextDayBtn_->setFont(cf); }
         connect(nextDayBtn_, &QToolButton::clicked, this, [this]() {
             viewDate_ = viewDate_.addDays(1);
+            followingToday_ = (viewDate_ == QDate::currentDate());
             updateDateLabel();
             refresh();
         });
@@ -789,6 +791,7 @@ bool TodoWidget::eventFilter(QObject *watched, QEvent *e) {
     if (watched == dateLabel_ && e->type() == QEvent::MouseButtonRelease) {
         if (viewDate_ != QDate::currentDate()) {
             viewDate_ = QDate::currentDate();
+            followingToday_ = true;
             updateDateLabel();
             refresh();
         }
@@ -1234,6 +1237,11 @@ void TodoWidget::setContentVisible(bool visible) {
 
 void TodoWidget::refresh() {
     if (!viewDate_.isValid()) viewDate_ = QDate::currentDate();
+    // Auto-advance when midnight passes and the user was viewing "today".
+    if (followingToday_ && viewDate_ != QDate::currentDate()) {
+        viewDate_ = QDate::currentDate();
+        updateDateLabel();
+    }
     repo_->setViewDate(viewDate_);
     repo_->refresh();
 }

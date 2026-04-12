@@ -72,6 +72,7 @@ private:
 
     // Currently viewed day (defaults to today; prev/next day buttons move it).
     QDate viewDate_;
+    bool followingToday_ = true; // auto-advance on midnight rollover
 
     Config cfg_;
     Theme theme_;
